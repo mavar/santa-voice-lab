@@ -3,16 +3,23 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Лаборатория голосов Деда Мороза</title>
 <link rel="stylesheet" href="/assets/style.css"><script type="module" src="/assets/review.js"></script></head>
-<body><main>
+<body class="review"><main>
 <header><div><h1>Лаборатория голосов<br>Деда Мороза</h1>
 <p>Послушайте варианты и отметьте голоса, которые подходят персонажу.</p></div>
 <dl><div><dd id="total">—</dd><dt>Вариантов</dt></div><div><dd id="heard">—</dd><dt>Прослушано</dt></div><div><dd id="likes">—</dd><dt>Понравилось</dt></div></dl></header>
 <section class="console" aria-label="Управление прослушиванием">
+<div class="on-air" id="on-air" hidden>
+  <div><div id="playing-label" class="on-air-label" role="status">Сейчас звучит</div><strong id="playing-number" class="playing-number"></strong></div>
+  <div class="on-air-actions">
+    <progress id="playing-progress" max="1" value="0" aria-label="Прогресс воспроизведения"></progress>
+    <div class="vote-group"><button id="playing-like" class="vote like" aria-pressed="false"><span aria-hidden="true">♥</span> Нравится</button><button id="playing-dislike" class="vote dislike" aria-pressed="false"><span aria-hidden="true">×</span> Не подходит</button></div>
+  </div>
+</div>
 <div class="controls"><button id="all" class="primary">▶ Прослушать все</button><button id="pause">Пауза</button><button id="stop">Остановить</button><button id="resume">Продолжить</button><button id="favorites">Прослушать избранное</button></div>
 <div class="controls"><button id="prev" aria-label="Предыдущий вариант">←</button><button id="next" aria-label="Следующий вариант">→</button>
 <label>Громкость <input id="volume" type="range" min="0" max="1" step=".05" value=".8"></label>
 <label>Пауза между голосами <select id="gap"><option value="1000">1 с</option><option value="1500" selected>1,5 с</option><option value="2000">2 с</option></select></label></div>
-<p id="message" role="status"></p>
+<p id="message" role="status"></p><p id="vote-status" role="status"></p>
 </section>
 <section aria-label="Варианты голосов"><div class="filter"><h2>Голоса</h2><div class="controls">
 <label>Поколение <select id="generation"><option value="">Все</option></select></label>

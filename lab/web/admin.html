@@ -2,7 +2,7 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Управление голосами</title><link rel="stylesheet" href="/assets/style.css"><script type="module" src="/assets/admin.js"></script></head>
 <body><main><header><div><h1>Управление голосами</h1><p><a href="/">Открыть страницу прослушивания</a></p></div></header>
-<section class="console"><div class="controls"><button class="primary" id="variants">Создать новое поколение</button>
+<section class="console"><div class="controls"><button id="refresh">Обновить рейтинг</button><button class="primary" id="variants">Создать новое поколение</button>
 <a class="link" href="/admin/export/csv">CSV</a><a class="link" href="/admin/export/json">JSON</a>
 <label>Поколение <select id="generation"><option value="">Все</option></select></label></div><p id="message" role="status"></p></section>
-<div class="filter"><h2>Рейтинг</h2></div><div id="list"></div></main></body></html>
+<div class="filter"><div><h2>Рейтинг голосов</h2><p>По числу лайков. При равенстве голоса делят место.</p></div></div><div id="list"></div></main></body></html>

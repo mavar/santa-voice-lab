@@ -18,6 +18,7 @@ async function api(path, payload) {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
   };
   const response = await fetch(path, request);
+  if (response.status === 409) throw Error('Обновите страницу и проверьте, что браузер принимает cookies.');
   if (!response.ok) throw Error('Сервер вернул ошибку ' + response.status);
   return response.json();
 }
@@ -29,18 +30,56 @@ function save(payload) {
   });
 }
 
+function syncVote(sample, vote) {
+  return pending.then(() => api('/api/feedback', {id: sample.id, vote}));
+}
+
+async function toggleVote(sample, value) {
+  if (!sample || sample.savingVote) return;
+  const vote = sample.vote === value ? 0 : value;
+  sample.savingVote = true;
+  refresh();
+  const status = el('vote-status');
+  status.textContent = 'Сохраняем оценку…';
+  const submission = syncVote(sample, vote);
+  pending = submission.catch(() => {});
+  try {
+    const result = await submission;
+    sample.vote = result.vote;
+    status.textContent = idLabel(sample.id) + (vote ? ' — оценка сохранена.' : ' — оценка снята.');
+  } catch (error) {
+    status.textContent = 'Оценка не сохранилась. ' + error.message;
+  } finally {
+    sample.savingVote = false;
+    refresh();
+  }
+}
+
+function voteState(container, sample) {
+  for (const [selector, value] of [['.like', 1], ['.dislike', -1]]) {
+    const button = container.querySelector(selector);
+    button.setAttribute('aria-pressed', sample.vote === value);
+    button.setAttribute('aria-disabled', Boolean(sample.savingVote));
+  }
+}
+
 function refresh() {
   el('total').textContent = samples.length;
   el('heard').textContent = samples.filter(s => s.listens).length;
   el('likes').textContent = samples.filter(s => s.vote === 1).length;
   el('favorites').disabled = !samples.some(s => s.vote === 1);
+  el('on-air').hidden = !current;
+  if (current) {
+    el('playing-number').textContent = idLabel(current.id);
+    el('playing-label').textContent = player.ended ? 'Прослушано' : player.paused ? 'На паузе' : 'Сейчас звучит';
+    voteState(el('on-air'), current);
+  }
   for (const sample of samples) {
     const row = rows.get(sample.id);
     row.hidden = (el('only').checked && sample.vote !== 1) ||
       (el('generation').value !== '' && String(sample.generation) !== el('generation').value);
     row.classList.toggle('active', sample === current);
-    row.querySelector('.like').setAttribute('aria-pressed', sample.vote === 1);
-    row.querySelector('.dislike').setAttribute('aria-pressed', sample.vote === -1);
+    voteState(row, sample);
   }
 }
 
@@ -66,6 +105,8 @@ async function playAt(index) {
   if (current) rows.get(current.id).querySelector('progress').value = 0;
   cursor = index;
   current = order[index];
+  el('playing-progress').value = 0;
+  el('vote-status').textContent = '';
   player.src = '/audio/' + current.id;
   player.volume = Number(el('volume').value);
   note('Сейчас играет ' + idLabel(current.id));
@@ -106,8 +147,16 @@ player.addEventListener('ended', () => {
   } else note('Прослушивание завершено. Вы можете отправить оценки.');
 });
 player.addEventListener('timeupdate', () => {
-  if (current && player.duration) rows.get(current.id).querySelector('progress').value = player.currentTime / player.duration;
+  if (current && player.duration) {
+    const fraction = player.currentTime / player.duration;
+    rows.get(current.id).querySelector('progress').value = fraction;
+    el('playing-progress').value = fraction;
+  }
 });
+player.addEventListener('playing', refresh);
+player.addEventListener('pause', refresh);
+el('playing-like').onclick = () => toggleVote(current, 1);
+el('playing-dislike').onclick = () => toggleVote(current, -1);
 function togglePause() {
   clearTimeout(timer);
   if (!current) return;
@@ -148,7 +197,7 @@ el('submit').onclick = async () => {
 function createRow(sample) {
   const row = document.createElement('article');
   row.className = 'row';
-  row.innerHTML = '<strong class="number"></strong><div class="controls"><button class="play">▶ Слушать</button><button class="pause">Пауза</button><button class="repeat">Повторить</button><progress max="1" value="0" aria-label="Прогресс"></progress></div><div class="controls"><button class="like">Нравится</button><button class="dislike">Не подходит</button></div><details><summary>Комментарий</summary><textarea aria-label="Комментарий" maxlength="400" rows="2" placeholder="Что понравилось или не подошло?"></textarea></details>';
+  row.innerHTML = '<strong class="number"></strong><div class="controls"><button class="play">▶ Слушать</button><button class="pause">Пауза</button><button class="repeat">Повторить</button><progress max="1" value="0" aria-label="Прогресс"></progress></div><div class="controls"><button class="vote like"><span aria-hidden="true">♥</span> Нравится</button><button class="vote dislike"><span aria-hidden="true">×</span> Не подходит</button></div><details><summary>Комментарий</summary><textarea aria-label="Комментарий" maxlength="400" rows="2" placeholder="Что понравилось или не подошло?"></textarea></details>';
   row.querySelector('.number').textContent = idLabel(sample.id);
   row.querySelector('.play').onclick = () => {
     const index = order.indexOf(sample);
@@ -158,11 +207,7 @@ function createRow(sample) {
   row.querySelector('.pause').onclick = () => { if (current === sample) togglePause(); };
   row.querySelector('.repeat').onclick = row.querySelector('.play').onclick;
   for (const [selector, value] of [['.like', 1], ['.dislike', -1]]) {
-    row.querySelector(selector).onclick = () => {
-      sample.vote = sample.vote === value ? 0 : value;
-      save({id: sample.id, vote: sample.vote});
-      refresh();
-    };
+    row.querySelector(selector).onclick = () => toggleVote(sample, value);
   }
   const comment = row.querySelector('textarea');
   comment.value = sample.comment;

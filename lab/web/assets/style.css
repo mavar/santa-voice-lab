@@ -34,3 +34,19 @@ a{color:inherit}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:690px){header{grid-template-columns:1fr}dl{justify-content:flex-start}.row{grid-template-columns:1fr}.row details{grid-column:auto}.controls button{min-height:44px}}
 [hidden]{display:none!important}
+.on-air{display:grid;grid-template-columns:1fr minmax(0,1fr);align-items:center;gap:16px;margin-bottom:16px;padding:14px clamp(16px,4vw,34px);background:var(--active);border:1px solid var(--line);border-radius:12px}
+.on-air-label{font-weight:bold;color:var(--mute)}
+.playing-number{font:clamp(58px,13vw,108px)/1 Georgia,serif;letter-spacing:-.06em;font-variant-numeric:tabular-nums}
+.on-air-actions{display:grid;gap:10px}
+.on-air-actions progress{max-width:none}
+.vote-group{display:flex;flex-wrap:wrap;gap:8px}
+.vote{display:inline-flex;align-items:center;justify-content:center;gap:.45em;min-height:44px;touch-action:manipulation}
+.vote span{font-size:1.3em;line-height:1;color:var(--signal)}
+.vote[aria-disabled=true]{opacity:.6}
+.vote.like[aria-pressed=true]{background:var(--signal);color:var(--light);border-color:var(--signal)}
+.vote.like[aria-pressed=true] span,.vote.dislike[aria-pressed=true] span{color:inherit}
+.vote.dislike[aria-pressed=true]{background:var(--green);color:var(--light)}
+.row.active .number{font-size:clamp(32px,5vw,46px)}
+#vote-status:empty{display:none}
+@media(max-width:690px){.on-air{grid-template-columns:1fr;gap:8px}.row.active{grid-template-columns:1fr}}
+.score{font-size:1.25rem;font-weight:bold;color:var(--signal);font-variant-numeric:tabular-nums}

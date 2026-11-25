@@ -2,6 +2,7 @@ const el = id => document.getElementById(id);
 const chosen = new Set();
 const player = new Audio();
 let samples = [];
+let revision = 0;
 const report = message => { el('message').textContent = message; };
 async function api(path, payload) {
   const options = payload === undefined ? {} : {method:'POST',
@@ -16,11 +17,13 @@ function render() {
   for (const sample of samples.filter(s => generation === '' || String(s.generation) === generation)) {
     const row = document.createElement('article');
     row.className = 'row';
-    row.innerHTML = '<label class="number"><input type="checkbox"><span></span></label><div><strong></strong><p></p></div><div class="controls"><button class="processed">▶ Образец</button><button class="original">▶ Исходник</button><button class="toggle"></button></div><details><summary>Параметры и комментарии</summary><pre></pre></details>';
+    row.innerHTML = '<label class="number"><input type="checkbox"><span></span></label><div><strong></strong><p class="score"></p><p class="details"></p></div><div class="controls"><button class="processed">▶ Образец</button><button class="original">▶ Исходник</button><button class="toggle"></button></div><details><summary>Параметры и комментарии</summary><pre></pre></details>';
     row.querySelector('span').textContent = ' №' + String(sample.id).padStart(3,'0');
     row.querySelector('strong').textContent = [sample.voice, sample.role, sample.model].filter(Boolean).join(' · ');
-    row.querySelector('p').textContent = 'Поколение ' + sample.generation +
-      ' · Плюсы ' + sample.likes + ' · Минусы ' + sample.dislikes + ' · Прослушивания ' + sample.listens;
+    const place = samples.findIndex(voice => voice.likes === sample.likes) + 1;
+    row.querySelector('.score').textContent = (sample.likes ? place + '-е место · ' : '') + '♥ ' + sample.likes;
+    row.querySelector('.details').textContent = 'Поколение ' + sample.generation +
+      ' · Не подходит ' + sample.dislikes + ' · Прослушивания ' + sample.listens;
     const input = row.querySelector('input');
     input.checked = chosen.has(sample.id);
     input.onchange = () => input.checked ? chosen.add(sample.id) : chosen.delete(sample.id);
@@ -44,7 +47,10 @@ function render() {
   }
 }
 async function load() {
-  samples = await api('/admin/catalog');
+  const requested = ++revision;
+  const latest = await api('/admin/catalog');
+  if (requested !== revision || JSON.stringify(samples) === JSON.stringify(latest)) return;
+  samples = latest;
   const generations = el('generation');
   const previous = generations.value;
   generations.replaceChildren(new Option('Все', ''));
@@ -66,4 +72,10 @@ el('variants').onclick = async () => {
   } catch (error) { report(error.message); }
   finally { el('variants').disabled = false; }
 };
-load().catch(error => report(error.message));
+const refresh = () => load().catch(error => report(error.message));
+el('refresh').onclick = refresh;
+window.addEventListener('focus', refresh);
+setInterval(() => {
+  if (!document.hidden && !el('list').contains(document.activeElement)) refresh();
+}, 10000);
+refresh();

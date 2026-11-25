@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .catalog import CONFIG, DATA, ROOT, db, unpack
+from .catalog import CONFIG, DATA, ROOT, db, source_path, unpack
 
 def ffmpeg(*args):
     return subprocess.run(
@@ -90,8 +90,7 @@ def variants(ids, status="draft"):
             "SELECT * FROM sample WHERE id=?", (i,)).fetchone())]
     created = []
     for row in rows:
-        path = Path(row["origin"])
-        source = (DATA if row.get("origin_in_data") else ROOT) / path
+        source = source_path(row)
         meta = json.loads(row["metadata"])
         meta = {key: value for key, value in meta.items()
                 if key not in {"dsp", "audio", "quality", "registered"}}

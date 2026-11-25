@@ -1,0 +1,6 @@
+[Unit]
+Description=Renew Santa HTTPS certificate
+
+[Service]
+Type=oneshot
+ExecStart=/srv/okno-demo-venv/bin/certbot renew --quiet --cert-name santa.185-28-173-84.sslip.io --deploy-hook "systemctl reload nginx"

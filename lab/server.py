@@ -8,18 +8,23 @@ from ipaddress import ip_address
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .audio import variants
-from .catalog import DATA, ROOT, db, unpack
+from .catalog import DATA, ROOT, db, source_path, unpack
 
 WEB = ROOT / "lab/web"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
 
 def authorize(request, admin=False):
+    if not admin:
+        invite = os.environ.get("SANTA_REVIEW_INVITE", "")
+        access = request.cookies.get("santa_review", "")
+        if invite and secrets.compare_digest(access.encode(), invite.encode()):
+            return
     variable = "SANTA_ADMIN_PASSWORD" if admin else "SANTA_REVIEW_PASSWORD"
     password = os.environ.get(variable)
     if not password:
@@ -47,11 +52,22 @@ def authorize(request, admin=False):
 @app.middleware("http")
 async def response_headers(request, call_next):
     response = await call_next(request)
+    response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     )
+    return response
+
+@app.get("/invite/{code}")
+def redeem_invite(code: str):
+    invite = os.environ.get("SANTA_REVIEW_INVITE", "")
+    if not invite or not secrets.compare_digest(code.encode(), invite.encode()):
+        raise HTTPException(404)
+    response = RedirectResponse("/", status_code=303)
+    response.set_cookie("santa_review", invite, httponly=True, secure=True, samesite="lax",
+                        max_age=2592000)
     return response
 
 @app.get("/")
@@ -64,12 +80,14 @@ def admin_page(request: Request):
     authorize(request, admin=True)
     return FileResponse(WEB / "admin.html")
 
-def session(request, response, connection):
+def session(request, response, connection, *, create=False):
     sid = request.cookies.get("santa_session", "")
     if not connection.execute("SELECT 1 FROM session WHERE id=?", (sid,)).fetchone():
+        if not create:
+            raise HTTPException(409, "Откройте страницу заново, чтобы восстановить сессию")
         sid = secrets.token_urlsafe(24)
         connection.execute("INSERT INTO session(id) VALUES (?)", (sid,))
-        response.set_cookie("santa_session", sid, httponly=True, samesite="strict",
+        response.set_cookie("santa_session", sid, httponly=True, samesite="lax",
                             secure=bool(os.environ.get("SANTA_DEPLOYED")), max_age=2592000)
     return sid
 
@@ -77,7 +95,7 @@ def session(request, response, connection):
 def catalog(request: Request, response: Response):
     authorize(request)
     with db() as connection:
-        sid = session(request, response, connection)
+        sid = session(request, response, connection, create=True)
         rows = connection.execute("""
             SELECT s.id, s.generation, COALESCE(r.listens,0) listens, COALESCE(r.vote,0) vote,
                    COALESCE(r.comment,'') comment
@@ -108,7 +126,7 @@ def admin_audio(sample_id: int, request: Request, original: bool = False):
     if not row:
         raise HTTPException(404)
     sample = unpack(row)
-    return FileResponse((DATA if sample.get("origin_in_data") else ROOT) / sample["origin"],
+    return FileResponse(source_path(sample),
                         media_type="audio/wav")
 
 class Feedback(BaseModel):
@@ -138,7 +156,9 @@ def feedback(entry: Feedback, request: Request, response: Response):
                 listens=rating.listens+excluded.listens,
                 vote=COALESCE(?,rating.vote), comment=COALESCE(?,rating.comment)
         """, (sid, entry.id, listens, entry.vote or 0, entry.comment or "", entry.vote, entry.comment))
-    return {"saved": True}
+        connection.execute("DELETE FROM rating WHERE session=? AND sample=? AND vote=0 AND listens=0 AND comment=''",
+                           (sid, entry.id))
+    return {"saved": True, "vote": entry.vote}
 
 @app.post("/api/submit")
 def submit(entry: Submission, request: Request, response: Response):
@@ -160,7 +180,7 @@ def admin_catalog(request: Request):
             SELECT s.*, COALESCE(SUM(r.listens),0) listens, COALESCE(SUM(r.vote=1),0) likes,
                    COALESCE(SUM(r.vote=-1),0) dislikes
             FROM sample s LEFT JOIN rating r ON s.id=r.sample
-            GROUP BY s.id ORDER BY likes-dislikes DESC,s.id
+            GROUP BY s.id ORDER BY likes DESC,s.id
         """):
             sample = unpack(row)
             sample.pop("metadata")

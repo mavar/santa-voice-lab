@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("SANTA_DATA", ROOT / "lab_data")).resolve()
+LEGACY_ORIGINALS = Path(os.environ.get("SANTA_LEGACY_ORIGINALS", ROOT / "voice_samples")).resolve()
 CONFIG = json.loads((ROOT / "lab/config.json").read_text(encoding="utf-8"))
 
 @contextmanager
@@ -49,3 +50,7 @@ def db():
 
 def unpack(row):
     return {**dict(row), **json.loads(row["metadata"])}
+
+def source_path(sample):
+    origin = Path(sample["origin"])
+    return DATA / origin if sample.get("origin_in_data") else LEGACY_ORIGINALS / origin.name

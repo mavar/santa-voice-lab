@@ -1,0 +1,22 @@
+[Unit]
+Description=Santa voice review
+After=network.target
+
+[Service]
+User=santa-voice
+Group=santa-voice
+WorkingDirectory=/opt/santa-voice/app
+EnvironmentFile=/etc/santa-voice.env
+Environment=SANTA_DEPLOYED=1
+Environment=SANTA_DATA=/var/lib/santa-voice/lab_data
+Environment=SANTA_LEGACY_ORIGINALS=/var/lib/santa-voice/voice_samples
+ExecStart=/opt/santa-voice/venv/bin/python -m uvicorn lab.server:app --host 127.0.0.1 --port 18765 --no-access-log
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/santa-voice
+
+[Install]
+WantedBy=multi-user.target
