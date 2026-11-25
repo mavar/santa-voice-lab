@@ -126,5 +126,3 @@ def import_legacy():
         except (ValueError, OSError, wave.Error, subprocess.SubprocessError) as exc:
             print(f"{path.name}: {type(exc).__name__}")
     return result
-
-

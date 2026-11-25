@@ -179,4 +179,3 @@ try {
   refresh();
   if (!samples.length) note('Опубликованные голоса пока не появились.');
 } catch (error) { note(error.message); }
-
