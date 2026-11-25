@@ -177,11 +177,74 @@ el('prev').onclick = () => playAt(cursor - 1);
 el('next').onclick = () => playAt(cursor + 1);
 el('volume').oninput = () => { player.volume = Number(el('volume').value); };
 el('only').onchange = el('generation').onchange = refresh;
+const commentEditors = new Map();
+
+function commentEditor(sample, row) {
+  const input = row.querySelector('textarea');
+  const status = row.querySelector('.comment-status');
+  const summary = row.querySelector('summary');
+  input.value = sample.comment;
+  let timer;
+  let queued;
+  let version = 0;
+
+  const show = (state, text) => {
+    status.dataset.state = state;
+    status.textContent = text;
+  };
+  const saved = () => {
+    summary.textContent = sample.comment ? 'Комментарий ✓' : 'Комментарий';
+    show('saved', sample.comment ? '✓ Сохранено' : '✓ Комментарий удалён');
+  };
+  if (sample.comment) saved();
+
+  function flush() {
+    clearTimeout(timer);
+    if (queued?.text === input.value) return queued.promise;
+    if (!queued && sample.comment === input.value) return Promise.resolve(true);
+    const text = input.value;
+    const revision = ++version;
+    show('saving', 'Сохраняем…');
+    const request = pending.then(() => api('/api/feedback', {id: sample.id, comment: text}));
+    const promise = request.then(() => {
+      sample.comment = text;
+      if (revision === version && input.value === text) saved();
+      return true;
+    }, () => {
+      if (revision === version && input.value === text) show('error', 'Сбой сохранения. Нажмите «Сохранить».');
+      return false;
+    }).finally(() => {
+      if (queued?.promise === promise) queued = undefined;
+    });
+    pending = promise;
+    queued = {text, promise};
+    return promise;
+  }
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    show('editing', 'Автосохранение…');
+    timer = setTimeout(flush, 550);
+  });
+  input.addEventListener('blur', flush);
+  row.querySelector('.comment-save').onclick = () => {
+    flush().then(ok => { if (ok && input.value === sample.comment) saved(); });
+  };
+  return {flush, dirty: () => input.value !== sample.comment || Boolean(queued)};
+}
+window.addEventListener('beforeunload', event => {
+  if ([...commentEditors.values()].some(editor => editor.dirty())) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+
 el('submit').onclick = async () => {
   try {
-    for (const sample of samples) {
-      const comment = rows.get(sample.id).querySelector('textarea').value;
-      if (comment !== sample.comment) save({id: sample.id, comment});
+    const comments = await Promise.all([...commentEditors.values()].map(editor => editor.flush()));
+    if (comments.includes(false)) {
+      note('Часть комментариев не сохранена. Попробуйте ещё раз.');
+      return;
     }
     await pending;
     if (failed) { failed = false; return; }
@@ -192,7 +255,7 @@ el('submit').onclick = async () => {
 function createRow(sample) {
   const row = document.createElement('article');
   row.className = 'row';
-  row.innerHTML = '<strong class="number"><span class="number-mark">№</span><span class="digits"></span></strong><div class="controls"><button class="play">▶ Слушать</button><button class="pause">Пауза</button><button class="repeat">Повторить</button><progress max="1" value="0" aria-label="Прогресс"></progress></div><div class="controls"><button class="vote like"><span aria-hidden="true">♥</span> Нравится</button><button class="vote dislike"><span aria-hidden="true">×</span> Не подходит</button></div><details><summary>Комментарий</summary><textarea aria-label="Комментарий" maxlength="400" rows="2" placeholder="Что понравилось или не подошло?"></textarea></details>';
+  row.innerHTML = '<strong class="number"><span class="number-mark">№</span><span class="digits"></span></strong><div class="controls"><button class="play">▶ Слушать</button><button class="pause">Пауза</button><button class="repeat">Повторить</button><progress max="1" value="0" aria-label="Прогресс"></progress></div><div class="controls"><button class="vote like"><span aria-hidden="true">♥</span> Нравится</button><button class="vote dislike"><span aria-hidden="true">×</span> Не подходит</button></div><details><summary>Комментарий</summary><textarea aria-label="Комментарий" maxlength="400" rows="2" placeholder="Что понравилось или не подошло?"></textarea><div class="comment-actions"><button type="button" class="comment-save">Сохранить</button><span class="comment-status" role="status"></span></div></details>';
   row.querySelector('.digits').textContent = digits(sample.id);
   row.querySelector('.play').onclick = () => {
     const index = order.indexOf(sample);
@@ -204,9 +267,7 @@ function createRow(sample) {
   for (const [selector, value] of [['.like', 1], ['.dislike', -1]]) {
     row.querySelector(selector).onclick = () => toggleVote(sample, value);
   }
-  const comment = row.querySelector('textarea');
-  comment.value = sample.comment;
-  comment.onchange = () => save({id: sample.id, comment: comment.value});
+  commentEditors.set(sample.id, commentEditor(sample, row));
   rows.set(sample.id, row);
   el('list').append(row);
 }

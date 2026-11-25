@@ -11,14 +11,47 @@ async function api(path, payload) {
   if (!response.ok) throw Error('Ошибка сервера ' + response.status);
   return response.json();
 }
+function renderDetails(row, sample) {
+  const comments = row.querySelector('.sample-comments');
+  const count = sample.comments.length;
+  comments.querySelector('summary').textContent = 'Комментарии (' + count + ')';
+  comments.hidden = count === 0;
+  for (const comment of sample.comments) {
+    const item = document.createElement('li');
+    item.textContent = comment;
+    comments.querySelector('ul').append(item);
+  }
+  const q = sample.quality ?? {};
+  const fields = [
+    ['Поставщик', sample.provider], ['Модель', sample.model], ['Голос', sample.voice],
+    ['Амплуа', sample.role], ['Поколение', sample.generation], ['Родитель', sample.parent],
+    ['Длительность', q.duration == null ? null : q.duration + ' с'],
+    ['Частота', q.rate == null ? null : q.rate + ' Гц'],
+    ['Пиковый уровень', q.peak_db == null ? null : q.peak_db + ' дБ'],
+    ['Высота', sample.dsp?.pitch], ['Темп', sample.dsp?.tempo],
+    ['Форманты', sample.dsp?.formant], ['Эквализация', sample.dsp?.warmth],
+    ['Насыщение', sample.dsp?.drive], ['Стоимость', sample.cost_rub == null ? null : sample.cost_rub + ' ₽'],
+    ['Текст', sample.text]
+  ];
+  const list = row.querySelector('.sample-parameters dl');
+  for (const [name, value] of fields) {
+    if (value == null || value === '') continue;
+    const term = document.createElement('dt');
+    const description = document.createElement('dd');
+    term.textContent = name;
+    description.textContent = value;
+    list.append(term, description);
+  }
+}
 function render() {
+  const expanded = new Set([...el('list').querySelectorAll('details[open]')].map(detail => detail.id));
   el('list').replaceChildren();
   const generation = el('generation').value;
   for (const sample of samples.filter(s => generation === '' || String(s.generation) === generation)) {
     const row = document.createElement('article');
     row.className = 'row';
-    row.innerHTML = '<label class="number"><input type="checkbox"><span></span></label><div><strong></strong><p class="score"></p><p class="details"></p></div><div class="controls"><button class="processed">▶ Образец</button><button class="original">▶ Исходник</button><button class="toggle"></button></div><details><summary>Параметры и комментарии</summary><pre></pre></details>';
-    row.querySelector('span').textContent = ' №' + String(sample.id).padStart(3,'0');
+    row.innerHTML = '<label class="number"><input type="checkbox"><span class="number-mark">№</span><span class="sample-id"></span></label><div><strong></strong><p class="score"></p><p class="details"></p></div><div class="controls"><button class="processed">▶ Образец</button><button class="original">▶ Исходник</button><button class="toggle"></button></div><details class="sample-comments"><summary></summary><ul></ul></details><details class="sample-parameters"><summary>Параметры голоса</summary><dl></dl></details>';
+    row.querySelector('.sample-id').textContent = String(sample.id).padStart(3,'0');
     row.querySelector('strong').textContent = [sample.voice, sample.role, sample.model].filter(Boolean).join(' · ');
     const place = samples.findIndex(voice => voice.likes === sample.likes) + 1;
     row.querySelector('.score').textContent = (sample.likes ? place + '-е место · ' : '') + '♥ ' + sample.likes;
@@ -42,7 +75,11 @@ function render() {
         await load();
       } catch (error) { report(error.message); }
     };
-    row.querySelector('pre').textContent = JSON.stringify(sample, null, 2);
+    renderDetails(row, sample);
+    for (const detail of row.querySelectorAll('details')) {
+      detail.id = detail.className + '-' + sample.id;
+      detail.open = expanded.has(detail.id);
+    }
     el('list').append(row);
   }
 }

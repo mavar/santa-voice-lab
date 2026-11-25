@@ -89,3 +89,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
   .review label{font-size:.875rem}
   .review #volume{width:90px}
 }
+:root{--ui-font: "Segoe UI", Arial, sans-serif;--saved-ink:#24563a;--saved-bg:#e1f0e5}
+body{font-family:var(--ui-font)}
+h1,h2{font-family:var(--ui-font);font-weight:650;letter-spacing:-.025em}
+header dd,.number,.review .number,.playing-number{font-family:var(--ui-font);font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"zero" 0}
+.review .number,.playing-number{font-weight:700;align-items:center}
+.number-mark{font-family:var(--ui-font)}
+.admin .number{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.admin .score{font-variant-numeric:lining-nums tabular-nums}
+.admin .details{overflow-wrap:anywhere}
+.admin .sample-comments summary{font-weight:700;color:var(--green)}
+.sample-comments ul{padding-left:1.4em;margin:8px 0}
+.sample-comments li{white-space:pre-wrap;overflow-wrap:anywhere;padding:5px 0}
+.admin .sample-parameters dl{display:grid;grid-template-columns:max-content minmax(0,1fr);justify-content:start;gap:5px 15px;margin:10px 0}
+.admin .sample-parameters dd{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.comment-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.comment-status{font-size:.875rem}
+.comment-status[data-state=saved]{color:var(--saved-ink);background:var(--saved-bg);border-radius:6px;padding:4px 8px}
+.comment-status[data-state=error]{color:var(--signal)}
