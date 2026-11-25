@@ -34,11 +34,13 @@ a{color:inherit}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:690px){header{grid-template-columns:1fr}dl{justify-content:flex-start}.row{grid-template-columns:1fr}.row details{grid-column:auto}.controls button{min-height:44px}}
 [hidden]{display:none!important}
-.on-air{display:grid;grid-template-columns:1fr minmax(0,1fr);align-items:center;gap:16px;margin-bottom:16px;padding:14px clamp(16px,4vw,34px);background:var(--active);border:1px solid var(--line);border-radius:12px}
+.on-air{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;margin-bottom:10px;padding:6px 12px;background:var(--active);border:1px solid var(--line);border-radius:12px}
 .on-air-label{font-weight:bold;color:var(--mute)}
-.playing-number{font:clamp(58px,13vw,108px)/1 Georgia,serif;letter-spacing:-.06em;font-variant-numeric:tabular-nums}
-.on-air-actions{display:grid;gap:10px}
-.on-air-actions progress{max-width:none}
+.playing-number,.review .number{display:inline-flex;align-items:baseline;gap:.27em;font-family:"Cascadia Mono",Consolas,"Liberation Mono",monospace;font-weight:700;font-variant-numeric:tabular-nums slashed-zero;line-height:1}
+.playing-number{font-size:clamp(30px,5vw,44px)}
+.number-mark{font:600 .52em/1 "Trebuchet MS",sans-serif;color:var(--mute)}
+.on-air-actions{display:grid;gap:5px}
+.on-air-actions progress{max-width:380px}
 .vote-group{display:flex;flex-wrap:wrap;gap:8px}
 .vote{display:inline-flex;align-items:center;justify-content:center;gap:.45em;min-height:44px;touch-action:manipulation}
 .vote span{font-size:1.3em;line-height:1;color:var(--signal)}
@@ -46,15 +48,33 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .vote.like[aria-pressed=true]{background:var(--signal);color:var(--light);border-color:var(--signal)}
 .vote.like[aria-pressed=true] span,.vote.dislike[aria-pressed=true] span{color:inherit}
 .vote.dislike[aria-pressed=true]{background:var(--green);color:var(--light)}
-.row.active .number{font-size:clamp(32px,5vw,46px)}
+
 #vote-status:empty{display:none}
-@media(max-width:690px){.on-air{grid-template-columns:1fr;gap:8px}.row.active{grid-template-columns:1fr}}
+
 .score{font-size:1.25rem;font-weight:bold;color:var(--signal);font-variant-numeric:tabular-nums}
 
 .on-air-current{grid-column:2;grid-row:1;text-align:right}
 .on-air-actions{grid-column:1;grid-row:1}
-@media(max-width:690px){.on-air{grid-template-columns:minmax(0,1fr) auto}.playing-number{font-size:clamp(40px,11vw,70px)}.on-air-current{align-self:start}}
+
 .invites{margin-top:20px}
 .invite-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .invite-row input,#invite-label{max-width:100%;padding:8px;border:1px solid var(--line);border-radius:8px}
 .invite-row p{flex-basis:100%;margin:0}
+
+.review main{padding-top:16px}
+.review header{padding:14px clamp(14px,3vw,30px);align-items:center;gap:10px 20px;border-radius:16px 16px 5px 5px;grid-template-columns:minmax(0,1fr) auto}
+.review h1{font-size:clamp(24px,3.8vw,40px);line-height:1.05;text-wrap:balance}
+.review header p{margin-top:6px;font-size:.875rem}
+.review header dd{font-size:28px}
+.review header dl{gap:8px 14px}
+.review .console{padding:12px}
+.review #message:empty{display:none}
+.review .filter{margin-top:18px}
+.review .row{grid-template-columns:75px minmax(0,1fr) auto}
+@media(max-width:690px){
+  .review header,.review .row{grid-template-columns:minmax(0,1fr)}
+  .review header dd{font-size:23px}
+  .on-air-label{font-size:.75rem}
+  .on-air-current{align-self:start}
+  .on-air .vote{padding-inline:7px;font-size:.875rem}
+}

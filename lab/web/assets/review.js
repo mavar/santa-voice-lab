@@ -10,7 +10,8 @@ let waiting = false;
 let revision = 0;
 let pending = Promise.resolve();
 let failed = false;
-const idLabel = id => '№' + String(id).padStart(3, '0');
+const digits = id => String(id).padStart(3, '0');
+const idLabel = id => '№ ' + digits(id);
 const note = text => { el('message').textContent = text; };
 
 async function api(path, payload) {
@@ -70,7 +71,7 @@ function refresh() {
   el('favorites').disabled = !samples.some(s => s.vote === 1);
   el('on-air').hidden = !current;
   if (current) {
-    el('playing-number').textContent = idLabel(current.id);
+    el('playing-number').textContent = digits(current.id);
     el('playing-label').lastChild.textContent = player.ended ? 'Прослушано' : player.paused ? 'На паузе' : 'Сейчас звучит';
     voteState(el('on-air'), current);
   }
@@ -191,8 +192,8 @@ el('submit').onclick = async () => {
 function createRow(sample) {
   const row = document.createElement('article');
   row.className = 'row';
-  row.innerHTML = '<strong class="number"></strong><div class="controls"><button class="play">▶ Слушать</button><button class="pause">Пауза</button><button class="repeat">Повторить</button><progress max="1" value="0" aria-label="Прогресс"></progress></div><div class="controls"><button class="vote like"><span aria-hidden="true">♥</span> Нравится</button><button class="vote dislike"><span aria-hidden="true">×</span> Не подходит</button></div><details><summary>Комментарий</summary><textarea aria-label="Комментарий" maxlength="400" rows="2" placeholder="Что понравилось или не подошло?"></textarea></details>';
-  row.querySelector('.number').textContent = idLabel(sample.id);
+  row.innerHTML = '<strong class="number"><span class="number-mark">№</span><span class="digits"></span></strong><div class="controls"><button class="play">▶ Слушать</button><button class="pause">Пауза</button><button class="repeat">Повторить</button><progress max="1" value="0" aria-label="Прогресс"></progress></div><div class="controls"><button class="vote like"><span aria-hidden="true">♥</span> Нравится</button><button class="vote dislike"><span aria-hidden="true">×</span> Не подходит</button></div><details><summary>Комментарий</summary><textarea aria-label="Комментарий" maxlength="400" rows="2" placeholder="Что понравилось или не подошло?"></textarea></details>';
+  row.querySelector('.digits').textContent = digits(sample.id);
   row.querySelector('.play').onclick = () => {
     const index = order.indexOf(sample);
     if (index >= 0) playAt(index);
