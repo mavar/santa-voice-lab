@@ -1,0 +1,69 @@
+const el = id => document.getElementById(id);
+const chosen = new Set();
+const player = new Audio();
+let samples = [];
+const report = message => { el('message').textContent = message; };
+async function api(path, payload) {
+  const options = payload === undefined ? {} : {method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)};
+  const response = await fetch(path, options);
+  if (!response.ok) throw Error('Ошибка сервера ' + response.status);
+  return response.json();
+}
+function render() {
+  el('list').replaceChildren();
+  const generation = el('generation').value;
+  for (const sample of samples.filter(s => generation === '' || String(s.generation) === generation)) {
+    const row = document.createElement('article');
+    row.className = 'row';
+    row.innerHTML = '<label class="number"><input type="checkbox"><span></span></label><div><strong></strong><p></p></div><div class="controls"><button class="processed">▶ Образец</button><button class="original">▶ Исходник</button><button class="toggle"></button></div><details><summary>Параметры и комментарии</summary><pre></pre></details>';
+    row.querySelector('span').textContent = ' №' + String(sample.id).padStart(3,'0');
+    row.querySelector('strong').textContent = [sample.voice, sample.role, sample.model].filter(Boolean).join(' · ');
+    row.querySelector('p').textContent = 'Поколение ' + sample.generation +
+      ' · Плюсы ' + sample.likes + ' · Минусы ' + sample.dislikes + ' · Прослушивания ' + sample.listens;
+    const input = row.querySelector('input');
+    input.checked = chosen.has(sample.id);
+    input.onchange = () => input.checked ? chosen.add(sample.id) : chosen.delete(sample.id);
+    for (const [selector, original] of [['.processed',false],['.original',true]]) {
+      row.querySelector(selector).onclick = () => {
+        player.pause();
+        player.src = '/admin/audio/' + sample.id + (original ? '?original=true' : '');
+        player.play().catch(error => report(error.message));
+      };
+    }
+    const toggle = row.querySelector('.toggle');
+    toggle.textContent = sample.status === 'published' ? 'Скрыть' : 'Опубликовать';
+    toggle.onclick = async () => {
+      try {
+        await api('/admin/visibility/' + sample.id, {published: sample.status !== 'published'});
+        await load();
+      } catch (error) { report(error.message); }
+    };
+    row.querySelector('pre').textContent = JSON.stringify(sample, null, 2);
+    el('list').append(row);
+  }
+}
+async function load() {
+  samples = await api('/admin/catalog');
+  const generations = el('generation');
+  const previous = generations.value;
+  generations.replaceChildren(new Option('Все', ''));
+  for (const gen of [...new Set(samples.map(s => s.generation))].sort((a,b) => a-b)) {
+    generations.add(new Option(String(gen), gen));
+  }
+  generations.value = previous;
+  render();
+}
+el('generation').onchange = render;
+el('variants').onclick = async () => {
+  if (!chosen.size || chosen.size > 6) { report('Выберите от одного до шести образцов.'); return; }
+  el('variants').disabled = true;
+  report('Обрабатываем варианты…');
+  try {
+    const result = await api('/admin/variants', {ids:[...chosen]});
+    report('Черновики готовы: ' + result.ids.map(id => '№' + String(id).padStart(3,'0')).join(', '));
+    await load();
+  } catch (error) { report(error.message); }
+  finally { el('variants').disabled = false; }
+};
+load().catch(error => report(error.message));

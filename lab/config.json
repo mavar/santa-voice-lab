@@ -1,0 +1,13 @@
+{
+  "phrase": "Ну, здравствуй, дружок!\nС наступающим Новым годом!",
+  "voices": {
+    "general": {"filipp":[null],"ermil":["neutral","good"],"zahar":["neutral","good"],"alexander":["neutral","good"],"kirill":["neutral","strict","good"],"anton":["neutral","good"],"madi_ru":[null]},
+    "livetts": {"vasily":["support","sales"],"sergey":["support","sales"],"denis":["casual","formal","neutral","sales"]}
+  },
+  "presets": [
+    {"pitch":-1.8,"tempo":0.96,"formant":"preserved","warmth":1.5,"drive":0.5},
+    {"pitch":-2.6,"tempo":0.94,"formant":"shifted","warmth":0.8,"drive":0.55},
+    {"pitch":-3.5,"tempo":0.91,"formant":"preserved","warmth":2,"drive":0.6}
+  ],
+  "loudness_lufs": -20
+}

@@ -1,0 +1,36 @@
+:root{color-scheme:light;--paper:#faf5e9;--ink:#16362e;--green:#153c31;--light:#fffdf7;--line:#d7cfbb;--signal:#9f3e30;--mute:#4c645a;--active:#e7eee2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Trebuchet MS",sans-serif}
+main{max-width:1100px;margin:auto;padding:28px clamp(16px,4vw,48px) 44px}
+header{padding:clamp(24px,5vw,58px);background:var(--green);color:var(--light);display:grid;grid-template-columns:1.7fr 1fr;gap:24px;align-items:end;border-radius:24px 24px 5px 5px}
+h1,h2{font-family:Georgia,serif;font-weight:normal;line-height:1.06}
+h1{font-size:clamp(32px,5.5vw,65px);margin:0;letter-spacing:-.035em}
+h2{font-size:32px;margin:0}
+p{margin:.65em 0 0}
+dl{display:flex;gap:18px;margin:0;justify-content:flex-end;flex-wrap:wrap}
+dd{margin:0;font:34px Georgia,serif}
+dt{font-size:13px}
+.console{background:var(--light);border:1px solid var(--line);padding:18px;border-radius:5px 5px 15px 15px}
+.controls{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap}
+.controls+.controls{margin-top:12px}
+button,select,input,textarea{font:inherit}
+button,select,.link{border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px 12px;background:var(--light)}
+button,.link{cursor:pointer}
+button:hover,.link:hover,button[aria-pressed=true]{background:var(--active);border-color:var(--green)}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--signal);outline-offset:2px}
+.primary,.primary:hover{color:var(--light);background:var(--signal);border-color:var(--signal)}
+button:disabled{opacity:.55;cursor:default}
+#message{color:var(--mute);min-height:1.5em}
+.filter{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap;margin:28px 0 12px}
+.row{border-top:1px solid var(--line);padding:13px 10px;display:grid;grid-template-columns:90px 1fr auto;gap:10px;align-items:center}
+.row.active{background:var(--active);border-left:4px solid var(--green);padding-left:6px}
+.number{font:24px Georgia,serif;font-variant-numeric:tabular-nums}
+progress{width:100%;max-width:240px;height:7px;accent-color:var(--green)}
+textarea{width:100%;background:var(--light);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px}
+details{grid-column:2/-1}
+summary{cursor:pointer}
+footer{margin:20px 0 0}
+a{color:inherit}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:690px){header{grid-template-columns:1fr}dl{justify-content:flex-start}.row{grid-template-columns:1fr}.row details{grid-column:auto}.controls button{min-height:44px}}
+[hidden]{display:none!important}
