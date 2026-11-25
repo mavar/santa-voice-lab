@@ -9,13 +9,13 @@
 <dl><div><dd id="total">—</dd><dt>Вариантов</dt></div><div><dd id="heard">—</dd><dt>Прослушано</dt></div><div><dd id="likes">—</dd><dt>Понравилось</dt></div></dl></header>
 <section class="console" aria-label="Управление прослушиванием">
 <div class="on-air" id="on-air" hidden>
-  <div><div id="playing-label" class="on-air-label" role="status">Сейчас звучит</div><strong id="playing-number" class="playing-number"></strong></div>
   <div class="on-air-actions">
     <progress id="playing-progress" max="1" value="0" aria-label="Прогресс воспроизведения"></progress>
     <div class="vote-group"><button id="playing-like" class="vote like" aria-pressed="false"><span aria-hidden="true">♥</span> Нравится</button><button id="playing-dislike" class="vote dislike" aria-pressed="false"><span aria-hidden="true">×</span> Не подходит</button></div>
   </div>
+  <div class="on-air-current"><div id="playing-label" class="on-air-label" role="status"><span aria-hidden="true">🔊</span> Сейчас звучит</div><strong id="playing-number" class="playing-number"></strong></div>
 </div>
-<div class="controls"><button id="all" class="primary">▶ Прослушать все</button><button id="pause">Пауза</button><button id="stop">Остановить</button><button id="resume">Продолжить</button><button id="favorites">Прослушать избранное</button></div>
+<div class="controls"><button id="all" class="primary">▶ Прослушать все</button><button id="pause">Пауза</button><button id="stop">Остановить</button><button id="favorites">Прослушать избранное</button></div>
 <div class="controls"><button id="prev" aria-label="Предыдущий вариант">←</button><button id="next" aria-label="Следующий вариант">→</button>
 <label>Громкость <input id="volume" type="range" min="0" max="1" step=".05" value=".8"></label>
 <label>Пауза между голосами <select id="gap"><option value="1000">1 с</option><option value="1500" selected>1,5 с</option><option value="2000">2 с</option></select></label></div>

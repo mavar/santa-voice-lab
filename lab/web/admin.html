@@ -5,4 +5,12 @@
 <section class="console"><div class="controls"><button id="refresh">Обновить рейтинг</button><button class="primary" id="variants">Создать новое поколение</button>
 <a class="link" href="/admin/export/csv">CSV</a><a class="link" href="/admin/export/json">JSON</a>
 <label>Поколение <select id="generation"><option value="">Все</option></select></label></div><p id="message" role="status"></p></section>
+<section class="console invites" aria-labelledby="invites-title">
+<h2 id="invites-title">Приглашения</h2>
+<form id="invite-form" class="controls">
+<label for="invite-label">Пометка</label><input id="invite-label" maxlength="80" placeholder="Например, Сашка">
+<button type="submit">Создать приглашение</button>
+</form>
+<p id="invite-status" role="status"></p><div id="invite-list"></div>
+</section>
 <div class="filter"><div><h2>Рейтинг голосов</h2><p>По числу лайков. При равенстве голоса делят место.</p></div></div><div id="list"></div></main></body></html>

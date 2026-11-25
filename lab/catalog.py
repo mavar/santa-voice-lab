@@ -29,6 +29,11 @@ def db():
                 id TEXT PRIMARY KEY,
                 submitted TEXT
             );
+            CREATE TABLE IF NOT EXISTS invitation (
+                code TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                session TEXT NOT NULL UNIQUE REFERENCES session(id)
+            );
             CREATE TABLE IF NOT EXISTS rating (
                 session TEXT REFERENCES session(id),
                 sample INTEGER REFERENCES sample(id),

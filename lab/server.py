@@ -19,12 +19,21 @@ WEB = ROOT / "lab/web"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
 
+def invitation(connection, code):
+    if len(code) != 40 or any(char not in "0123456789abcdef" for char in code):
+        return None
+    return connection.execute("SELECT * FROM invitation WHERE code=?", (code,)).fetchone()
+
 def authorize(request, admin=False):
     if not admin:
         invite = os.environ.get("SANTA_REVIEW_INVITE", "")
         access = request.cookies.get("santa_review", "")
         if invite and secrets.compare_digest(access.encode(), invite.encode()):
             return
+        if access and access != invite:
+            with db() as connection:
+                if invitation(connection, access):
+                    return
     variable = "SANTA_ADMIN_PASSWORD" if admin else "SANTA_REVIEW_PASSWORD"
     password = os.environ.get(variable)
     if not password:
@@ -61,12 +70,14 @@ async def response_headers(request, call_next):
     return response
 
 @app.get("/invite/{code}")
-def redeem_invite(code: str):
+def redeem_invite(code: str, request: Request):
     invite = os.environ.get("SANTA_REVIEW_INVITE", "")
-    if not invite or not secrets.compare_digest(code.encode(), invite.encode()):
-        raise HTTPException(404)
+    with db() as connection:
+        if not (invite and secrets.compare_digest(code.encode(), invite.encode())) and not invitation(connection, code):
+            raise HTTPException(404)
     response = RedirectResponse("/", status_code=303)
-    response.set_cookie("santa_review", invite, httponly=True, secure=True, samesite="lax",
+    response.set_cookie("santa_review", code, httponly=True,
+                        secure=bool(os.environ.get("SANTA_DEPLOYED")) or request.url.scheme == "https", samesite="lax",
                         max_age=2592000)
     return response
 
@@ -81,6 +92,9 @@ def admin_page(request: Request):
     return FileResponse(WEB / "admin.html")
 
 def session(request, response, connection, *, create=False):
+    code = request.cookies.get("santa_review", "")
+    if code and (entry := invitation(connection, code)):
+        return entry["session"]
     sid = request.cookies.get("santa_session", "")
     if not connection.execute("SELECT 1 FROM session WHERE id=?", (sid,)).fetchone():
         if not create:
@@ -169,6 +183,47 @@ def submit(entry: Submission, request: Request, response: Response):
         sid = session(request, response, connection)
         connection.execute("UPDATE session SET submitted=? WHERE id=?",
                            (datetime.now().astimezone().isoformat(timespec="seconds"), sid))
+    return {"saved": True}
+
+class InvitationLabel(BaseModel):
+    label: str = Field(max_length=80)
+
+@app.get("/admin/invitations")
+def list_invitations(request: Request):
+    authorize(request, admin=True)
+    with db() as connection:
+        entries = {}
+        for row in connection.execute("""
+            SELECT i.code, i.label, r.sample, r.vote
+            FROM invitation i LEFT JOIN rating r ON i.session=r.session AND r.vote<>0
+            ORDER BY i.rowid DESC, r.sample
+        """):
+            entry = entries.setdefault(row["code"], {
+                "code": row["code"], "label": row["label"], "likes": [], "dislikes": []
+            })
+            if row["vote"] == 1:
+                entry["likes"].append(row["sample"])
+            elif row["vote"] == -1:
+                entry["dislikes"].append(row["sample"])
+        return list(entries.values())
+
+@app.post("/admin/invitations", status_code=201)
+def create_invitation(entry: InvitationLabel, request: Request):
+    authorize(request, admin=True)
+    code = secrets.token_hex(20)
+    sid = secrets.token_urlsafe(24)
+    with db() as connection:
+        connection.execute("INSERT INTO session(id) VALUES (?)", (sid,))
+        connection.execute("INSERT INTO invitation VALUES (?,?,?)", (code, entry.label.strip(), sid))
+    return {"code": code}
+
+@app.post("/admin/invitations/{code}")
+def label_invitation(code: str, entry: InvitationLabel, request: Request):
+    authorize(request, admin=True)
+    with db() as connection:
+        result = connection.execute("UPDATE invitation SET label=? WHERE code=?", (entry.label.strip(), code))
+        if not result.rowcount:
+            raise HTTPException(404)
     return {"saved": True}
 
 @app.get("/admin/catalog")

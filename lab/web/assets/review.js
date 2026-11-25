@@ -71,7 +71,7 @@ function refresh() {
   el('on-air').hidden = !current;
   if (current) {
     el('playing-number').textContent = idLabel(current.id);
-    el('playing-label').textContent = player.ended ? 'Прослушано' : player.paused ? 'На паузе' : 'Сейчас звучит';
+    el('playing-label').lastChild.textContent = player.ended ? 'Прослушано' : player.paused ? 'На паузе' : 'Сейчас звучит';
     voteState(el('on-air'), current);
   }
   for (const sample of samples) {
@@ -113,7 +113,6 @@ async function playAt(index) {
   refresh();
   try {
     await player.play();
-    if (ticket === revision) localStorage.setItem('santa-last', String(current.id));
   } catch (error) {
     if (ticket === revision) note('Не удалось включить голос. Нажмите «Слушать», чтобы повторить.');
   }
@@ -177,11 +176,6 @@ el('prev').onclick = () => playAt(cursor - 1);
 el('next').onclick = () => playAt(cursor + 1);
 el('volume').oninput = () => { player.volume = Number(el('volume').value); };
 el('only').onchange = el('generation').onchange = refresh;
-el('resume').onclick = () => {
-  const saved = Number(localStorage.getItem('santa-last'));
-  order = visible();
-  if (order.length) playAt(Math.max(0, order.findIndex(s => s.id === saved)));
-};
 el('submit').onclick = async () => {
   try {
     for (const sample of samples) {

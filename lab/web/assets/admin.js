@@ -79,3 +79,60 @@ setInterval(() => {
   if (!document.hidden && !el('list').contains(document.activeElement)) refresh();
 }, 10000);
 refresh();
+
+const voiceNumber = id => '№' + String(id).padStart(3, '0');
+const inviteStatus = message => { el('invite-status').textContent = message; };
+async function loadInvites() {
+  const invitations = await api('/admin/invitations');
+  el('invite-list').replaceChildren(...invitations.map(invitation => {
+    const row = document.createElement('div');
+    row.className = 'invite-row';
+    const label = document.createElement('input');
+    label.maxLength = 80;
+    label.value = invitation.label;
+    label.setAttribute('aria-label', 'Пометка приглашения');
+    label.placeholder = 'Без пометки';
+    const save = document.createElement('button');
+    save.textContent = 'Сохранить пометку';
+    save.onclick = async () => {
+      try {
+        await api('/admin/invitations/' + invitation.code, {label: label.value});
+        inviteStatus('Пометка сохранена.');
+      } catch (error) { inviteStatus(error.message); }
+    };
+    const url = new URL('/invite/' + invitation.code, location.origin);
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    link.textContent = 'Открыть';
+    const copy = document.createElement('button');
+    copy.textContent = 'Копировать ссылку';
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(url.href);
+        inviteStatus('Ссылка скопирована.');
+      } catch { inviteStatus('Откройте ссылку и скопируйте адрес из меню ссылки.'); }
+    };
+    const summary = document.createElement('p');
+    const list = ids => ids.map(voiceNumber).join(', ') || '—';
+    summary.textContent = 'Нравится: ' + list(invitation.likes) + ' · Не подходит: ' + list(invitation.dislikes);
+    row.append(label, save, link, copy, summary);
+    return row;
+  }));
+}
+el('invite-form').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  try {
+    await api('/admin/invitations', {label: el('invite-label').value});
+    el('invite-label').value = '';
+    await loadInvites();
+    inviteStatus('Приглашение создано.');
+  } catch (error) { inviteStatus(error.message); }
+  finally { button.disabled = false; }
+};
+const refreshInvites = () => loadInvites().catch(error => inviteStatus(error.message));
+el('refresh').addEventListener('click', refreshInvites);
+refreshInvites();

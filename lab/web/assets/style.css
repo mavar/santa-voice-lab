@@ -50,3 +50,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #vote-status:empty{display:none}
 @media(max-width:690px){.on-air{grid-template-columns:1fr;gap:8px}.row.active{grid-template-columns:1fr}}
 .score{font-size:1.25rem;font-weight:bold;color:var(--signal);font-variant-numeric:tabular-nums}
+
+.on-air-current{grid-column:2;grid-row:1;text-align:right}
+.on-air-actions{grid-column:1;grid-row:1}
+@media(max-width:690px){.on-air{grid-template-columns:minmax(0,1fr) auto}.playing-number{font-size:clamp(40px,11vw,70px)}.on-air-current{align-self:start}}
+.invites{margin-top:20px}
+.invite-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.invite-row input,#invite-label{max-width:100%;padding:8px;border:1px solid var(--line);border-radius:8px}
+.invite-row p{flex-basis:100%;margin:0}
