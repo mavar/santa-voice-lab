@@ -78,3 +78,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
   .on-air-current{align-self:start}
   .on-air .vote{padding-inline:7px;font-size:.875rem}
 }
+
+@media(max-width:440px){
+  .review header{padding:11px 12px}
+  .review header p{line-height:1.25}
+  .review .console{padding:8px}
+  .review #on-air + .controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .review #on-air + .controls button{padding:5px 4px;font-size:.8rem;line-height:1.15}
+  .review .filter{gap:8px;margin-top:12px}
+  .review label{font-size:.875rem}
+  .review #volume{width:90px}
+}
