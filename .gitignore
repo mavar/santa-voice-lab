@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+lab_data/
+voice_samples/
+BackUp/
+.env
+.env.*
+*.sqlite3
+*.wav
