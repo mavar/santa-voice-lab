@@ -272,7 +272,12 @@ function createRow(sample) {
   el('list').append(row);
 }
 try {
-  samples = await api('/api/catalog');
+  const trial = new URLSearchParams(location.search).get('trial') === '1';
+  samples = await api(trial ? '/api/catalog?trial=1' : '/api/catalog');
+  if (trial) {
+    document.querySelector('h1').textContent = 'Сравнение голосов Деда Мороза';
+    document.querySelector('header p').textContent = 'Первые два голоса знакомые. Послушайте все варианты и отметьте, какой звучит живее.';
+  }
   samples.forEach(createRow);
   for (const gen of [...new Set(samples.map(s => s.generation))].sort((a,b) => a-b)) {
     el('generation').add(new Option(String(gen), gen));
