@@ -272,9 +272,12 @@ function createRow(sample) {
   el('list').append(row);
 }
 try {
-  const trial = new URLSearchParams(location.search).get('trial') === '1';
-  samples = await api(trial ? '/api/catalog?trial=1' : '/api/catalog');
-  if (trial) {
+  const trial = new URLSearchParams(location.search).get('trial');
+  samples = await api(['1', '2'].includes(trial) ? '/api/catalog?trial=' + trial : '/api/catalog');
+  if (trial === '2') {
+    document.querySelector('h1').textContent = 'Новые голоса Деда Мороза';
+    document.querySelector('header p').textContent = 'Все голоса говорят одну и ту же фразу по-русски. Отметьте, какие звучат живее.';
+  } else if (trial === '1') {
     document.querySelector('h1').textContent = 'Сравнение голосов Деда Мороза';
     document.querySelector('header p').textContent = 'Первые два голоса знакомые. Послушайте все варианты и отметьте, какой звучит живее.';
   }
