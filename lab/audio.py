@@ -32,6 +32,9 @@ def inspect(path):
 def filters(settings):
     if not settings:
         return ""
+    if settings.get("tone_only"):
+        return (f"highpass=f=55,equalizer=f=155:t=q:w=0.8:g={settings['warmth']},"
+                f"treble=f=4300:g={settings['brightness']},")
     pitch = 2 ** (settings["pitch"] / 12)
     return (f"rubberband=pitch={pitch}:tempo={settings['tempo']}:formant={settings['formant']},"
             f"highpass=f=65:width_type=q:width=0.707,bass=g={settings['warmth']}:f=180,"
@@ -96,7 +99,9 @@ def variants(ids, status="draft"):
                 if key not in {"dsp", "audio", "quality", "registered"}}
         base = row["dsp"]
         presets = CONFIG["presets"]
-        if base:
+        if base and base.get("tone_only"):
+            presets = [{**base, "warmth": max(0, base["warmth"] + delta)} for delta in (-1, 0.5, 1)]
+        elif base:
             presets = [{**base, "pitch": round(max(-5, min(-0.5, base["pitch"] + delta)), 2),
                         "tempo": round(max(0.88, min(1, base["tempo"] + delta * 0.025)), 3)}
                        for delta in (-0.65, 0.35, 0.75)]

@@ -9,7 +9,6 @@ let timer;
 let waiting = false;
 let revision = 0;
 let pending = Promise.resolve();
-let failed = false;
 const digits = id => String(id).padStart(3, '0');
 const idLabel = id => '№ ' + digits(id);
 const note = text => { el('message').textContent = text; };
@@ -26,7 +25,6 @@ async function api(path, payload) {
 
 function save(payload) {
   pending = pending.then(() => api('/api/feedback', payload)).catch(error => {
-    failed = true;
     note('Оценка не сохранена. Повторите действие. ' + error.message);
   });
 }
@@ -144,7 +142,7 @@ player.addEventListener('ended', () => {
     const ticket = revision;
     waiting = true;
     timer = setTimeout(() => { if (ticket === revision) playAt(cursor + 1); }, Number(el('gap').value));
-  } else note('Прослушивание завершено. Вы можете отправить оценки.');
+  } else note('Прослушивание завершено. Оценки сохраняются автоматически.');
 });
 player.addEventListener('timeupdate', () => {
   if (current && player.duration) {
@@ -230,7 +228,7 @@ function commentEditor(sample, row) {
   row.querySelector('.comment-save').onclick = () => {
     flush().then(ok => { if (ok && input.value === sample.comment) saved(); });
   };
-  return {flush, dirty: () => input.value !== sample.comment || Boolean(queued)};
+  return {dirty: () => input.value !== sample.comment || Boolean(queued)};
 }
 window.addEventListener('beforeunload', event => {
   if ([...commentEditors.values()].some(editor => editor.dirty())) {
@@ -239,19 +237,6 @@ window.addEventListener('beforeunload', event => {
   }
 });
 
-el('submit').onclick = async () => {
-  try {
-    const comments = await Promise.all([...commentEditors.values()].map(editor => editor.flush()));
-    if (comments.includes(false)) {
-      note('Часть комментариев не сохранена. Попробуйте ещё раз.');
-      return;
-    }
-    await pending;
-    if (failed) { failed = false; return; }
-    await api('/api/submit', {confirm: true});
-    note('Результаты отправлены.');
-  } catch (error) { note(error.message); }
-};
 function createRow(sample) {
   const row = document.createElement('article');
   row.className = 'row';
