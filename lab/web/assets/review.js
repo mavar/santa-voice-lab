@@ -273,8 +273,11 @@ function createRow(sample) {
 }
 try {
   const trial = new URLSearchParams(location.search).get('trial');
-  samples = await api(['1', '2'].includes(trial) ? '/api/catalog?trial=' + trial : '/api/catalog');
-  if (trial === '2') {
+  samples = await api(['1', '2', '3'].includes(trial) ? '/api/catalog?trial=' + trial : '/api/catalog');
+  if (trial === '3') {
+    document.querySelector('h1').textContent = 'Дед Мороз говорит с гостем';
+    document.querySelector('header p').textContent = 'Послушайте, как звучат приветствие, паузы и вопрос. Отметьте голос, которому верите.';
+  } else if (trial === '2') {
     document.querySelector('h1').textContent = 'Новые голоса Деда Мороза';
     document.querySelector('header p').textContent = 'Все голоса говорят одну и ту же фразу по-русски. Отметьте, какие звучат живее.';
   } else if (trial === '1') {

@@ -75,7 +75,7 @@ def redeem_invite(code: str, request: Request, trial: int = 0):
     with db() as connection:
         if not (invite and secrets.compare_digest(code.encode(), invite.encode())) and not invitation(connection, code):
             raise HTTPException(404)
-    response = RedirectResponse(f"/?trial={trial}" if trial in (1, 2) else "/", status_code=303)
+    response = RedirectResponse(f"/?trial={trial}" if trial in (1, 2, 3) else "/", status_code=303)
     response.set_cookie("santa_review", code, httponly=True,
                         secure=bool(os.environ.get("SANTA_DEPLOYED")) or request.url.scheme == "https", samesite="lax",
                         max_age=2592000)
@@ -114,7 +114,7 @@ def catalog(request: Request, response: Response, trial: int = 0):
             SELECT s.id, s.generation, COALESCE(r.listens,0) listens, COALESCE(r.vote,0) vote,
                    COALESCE(r.comment,'') comment
             FROM sample s LEFT JOIN rating r ON s.id=r.sample AND r.session=?
-            WHERE CASE ? WHEN 2 THEN s.status='alternative' WHEN 1 THEN
+            WHERE CASE ? WHEN 3 THEN s.status='expressive' WHEN 2 THEN s.status='alternative' WHEN 1 THEN
                 s.status='trial' OR (s.status='published' AND s.id IN (2,3,44,49))
                 ELSE s.status='published' END
             ORDER BY CASE s.id WHEN 2 THEN 0 WHEN 49 THEN 1 WHEN 3 THEN 3 WHEN 44 THEN 4 ELSE 2 END * ?
@@ -125,7 +125,7 @@ def catalog(request: Request, response: Response, trial: int = 0):
 def audio_file(sample_id, public):
     with db() as connection:
         row = connection.execute("SELECT * FROM sample WHERE id=?", (sample_id,)).fetchone()
-    if not row or (public and row["status"] not in {"published", "trial", "alternative"}):
+    if not row or (public and row["status"] not in {"published", "trial", "alternative", "expressive"}):
         raise HTTPException(404)
     return FileResponse(DATA / unpack(row)["audio"], media_type="audio/wav")
 
@@ -161,7 +161,7 @@ def feedback(entry: Feedback, request: Request, response: Response):
     authorize(request)
     with db() as connection:
         sid = session(request, response, connection)
-        if not connection.execute("SELECT 1 FROM sample WHERE id=? AND status IN ('published','trial','alternative')",
+        if not connection.execute("SELECT 1 FROM sample WHERE id=? AND status IN ('published','trial','alternative','expressive')",
                                   (entry.id,)).fetchone():
             raise HTTPException(404)
         listens = 0
