@@ -15,7 +15,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from .catalog import DATA
 from .phone_call import conversation, RATE, BLOCK, OPENERS
 from .phone_voice import load_santa_voice
-from .phone_script import LINES
+from .phone_script import STORY_LINES
 
 lock = asyncio.Lock()
 LOG = logging.getLogger("uvicorn.error")
@@ -37,8 +37,8 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 def load_recordings():
     recordings = {}
     try:
-        for key in LINES:
-            with wave.open(str(DATA / "phone-script-v1" / f"{key}.wav"), "rb") as source:
+        for key in STORY_LINES:
+            with wave.open(str(DATA / "phone-script-v2" / f"{key}.wav"), "rb") as source:
                 if (source.getframerate(), source.getnchannels(), source.getsampwidth()) != (RATE, 1, 2):
                     raise ValueError("Unexpected audio format")
                 if not 0 < source.getnframes() <= RATE * 12:
@@ -79,6 +79,7 @@ async def live(ws: WebSocket):
         await ws.send_json({"state": "Сейчас Дед Мороз разговаривает. Попробуйте чуть позже."})
         await ws.close()
         return
+    story_seconds = 600 if ws.query_params.get("minutes") == "10" else 300
     async with lock:
         packets = asyncio.Queue(maxsize=64)
         microphone = asyncio.Queue(maxsize=12)
@@ -145,7 +146,7 @@ async def live(ws: WebSocket):
             await conversation(output, stop, state, OPENERS[0], None, interrupt=interrupt,
                                santa_voice=app.state.voice, input_source=microphone, metrics=metrics,
                                recordings=app.state.recordings, silence_ms=int(os.environ.get("SANTA_VAD_MS", "950")),
-                               trace=trace)
+                               trace=trace, story_seconds=story_seconds)
             while output.pending():
                 await asyncio.sleep(.05)
 

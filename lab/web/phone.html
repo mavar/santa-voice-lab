@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#172e39">
 <title>Звонок Деду Морозу</title>
-<link rel="stylesheet" href="/assets/phone.css">
-<script type="module" src="/assets/phone.js?v=2"></script>
+<link rel="stylesheet" href="/assets/phone.css?v=3">
+<script type="module" src="/assets/phone.js?v=3"></script>
 </head>
 <body>
 <main class="booth">
@@ -14,12 +14,19 @@
   <div class="canopy" aria-hidden="true"></div>
   <section class="frame" aria-label="Телефонная будка">
     <h1>Звонок<br>Деду Морозу</h1>
-    <div class="window" aria-hidden="true">
-      <span class="star">✦</span>
+    <div class="window">
+      <img class="portrait" src="/assets/santa-portrait.jpg" alt="Рисованный Дед Мороз с белой бородой" width="104" height="104">
+      <div class="number" aria-hidden="true">
       <span class="handset">☎</span>
-      <span class="star">✧</span>
+      <span>Сказочная линия</span>
+      </div>
+      <span class="tree" aria-hidden="true">🎄</span>
     </div>
+    <p class="countdown" id="countdown" aria-label="Обратный отсчёт по московскому времени"></p>
     <p id="state" class="state" role="status">Линия свободна</p>
+    <label class="duration" id="duration-label">Длительность
+      <select id="duration"><option value="5">До 5 минут</option><option value="10">До 10 минут</option></select>
+    </label>
     <div class="actions">
       <button id="dial" type="button">Позвонить</button>
       <button id="interrupt" type="button" hidden>Перебить</button>

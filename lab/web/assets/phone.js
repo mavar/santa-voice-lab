@@ -1,6 +1,19 @@
 const get = id => document.getElementById(id);
 const dial = get('dial'), hangup = get('hangup'), interrupt = get('interrupt');
 const state = get('state'), timing = get('timing');
+const duration = get('duration'), durationLabel = get('duration-label');
+const countdown = get('countdown'), day = 86400000, moscowShift = 10800000;
+const pluralDay = new Intl.PluralRules('ru');
+
+function updateCountdown() {
+  const now = new Date(Date.now() + moscowShift);
+  const next = Date.UTC(now.getUTCFullYear()+1,0,1);
+  const days = Math.ceil((next-now.getTime())/day);
+  const form = {one:'день',few:'дня',many:'дней',other:'дня'}[pluralDay.select(days)];
+  countdown.textContent = 'До Нового года ' + days + ' ' + form;
+}
+updateCountdown();
+setInterval(updateCountdown, 60000);
 
 function showTiming(session) {
   const values = session.timings;
@@ -13,6 +26,11 @@ function showTiming(session) {
     + seconds(values.browserTotal ?? (values.stage === 'audio' ? values.total : null));
 }
 function updateTiming(session, message) {
+  if (message.stage === 'cue') {
+    session.nextIsCue = true;
+    session.replyPacket = false;
+    return;
+  }
   if (message.stage === 'text') session.timings = {};
   session.timings = {...session.timings,...message,since:performance.now()};
   if (message.stage === 'audio') {
@@ -85,6 +103,8 @@ function stopAudio(session) {
   session.next=now+.025;
   session.firstReplyPacket=false;
   session.replyPacket=false;
+  session.nextIsCue=false;
+  session.afterCue=false;
 }
 
 function play(session, buffer) {
@@ -105,6 +125,20 @@ function play(session, buffer) {
   source.onended=()=>session.sources.delete(source);
   const now=ctx.currentTime;
   const start=Math.max(now+.035,session.next||0);
+  const cue=session.nextIsCue;
+  if(session.afterCue && session.next && start-session.next > .04) {
+    reportTiming(session,'playback_gap',(start-session.next)*1000);
+  }
+  if(cue||session.afterCue){
+    gain.gain.setValueAtTime(0,start);
+    gain.gain.linearRampToValueAtTime(1,start+.022);
+    if(cue){
+      gain.gain.setValueAtTime(1,start+Math.max(.022,audio.duration-.05));
+      gain.gain.linearRampToValueAtTime(0,start+audio.duration);
+    }
+  }
+  session.nextIsCue=false;
+  session.afterCue=cue;
   source.start(start);
   if (session.firstReplyPacket) {
     const scheduled = performance.now() + (start-now)*1000;
@@ -135,6 +169,7 @@ function close(session, message) {
   session.stream?.getTracks().forEach(track=>track.stop());
   setTimeout(()=>session.audio.close().catch(()=>{}),30);
   dial.hidden=false; dial.disabled=false;
+  durationLabel.hidden=false;
   hangup.hidden=true; interrupt.hidden=true;
   show(message);
 }
@@ -152,6 +187,7 @@ dial.onclick=async()=>{
   timing.textContent='';
   session.timingTimer=setInterval(()=>showTiming(session),150);
   dial.hidden=true; hangup.hidden=false;
+  durationLabel.hidden=true;
   show('Разрешите доступ к микрофону…');
   try {
     await audio.resume();
@@ -163,7 +199,7 @@ dial.onclick=async()=>{
     const sender=new AudioWorkletNode(audio,'santa-mic');
     const mute=audio.createGain(); mute.gain.value=0;
     audio.createMediaStreamSource(stream).connect(sender).connect(mute).connect(audio.destination);
-    const ws=new WebSocket('wss://'+location.host+'/phone/live');
+    const ws=new WebSocket('wss://'+location.host+'/phone/live?minutes='+duration.value);
     session.ws=ws; ws.binaryType='arraybuffer';
     sender.port.onmessage=event=>{
       if(ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>=16000)return;
