@@ -8,7 +8,7 @@ import os
 import random
 import time
 from collections import deque
-from threading import Lock
+from threading import Event, Lock
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -56,6 +56,7 @@ class AudioOutput:
         self.blocks = deque()
         self.current = b""
         self.size = 0
+        self.last_sample = 0
 
     def write(self, data):
         with self.lock:
@@ -68,7 +69,15 @@ class AudioOutput:
         with self.lock:
             self.blocks.clear()
             self.current = b""
-            self.size = 0
+            self.current = self.fade(self.last_sample, RATE // 70)
+            self.size = len(self.current)
+
+    @staticmethod
+    def fade(sample, frames):
+        if not sample or not frames:
+            return b""
+        curve = (1 + np.cos(np.linspace(0, np.pi, frames))) / 2
+        return np.rint(sample * curve).astype("<i2").tobytes()
 
     def pending(self):
         with self.lock:
@@ -87,6 +96,11 @@ class AudioOutput:
                 self.current = self.current[count:]
                 self.size -= count
                 used += count
+            if 0 < used < len(target):
+                tail = self.fade(int.from_bytes(target[used-2:used], "little", signed=True),
+                                 min((len(target)-used)//2, RATE//70))
+                target[used:used+len(tail)] = tail
+            self.last_sample = int.from_bytes(target[-2:], "little", signed=True)
 
 
 def connection_tone():
@@ -95,13 +109,13 @@ def connection_tone():
     return (np.sin(2 * np.pi * 440 * time_axis) * envelope * 3600).astype("<i2").tobytes()
 
 
-async def setup(ws):
+async def setup(ws, text_only=False):
     await send(ws, {"type": "session.update", "session": {
-        "type": "realtime", "output_modalities": ["audio"], "instructions": PROMPT,
+        "type": "realtime", "output_modalities": ["text" if text_only else "audio"], "instructions": PROMPT,
         "audio": {
             "input": {"format": {"type": "audio/pcm", "rate": RATE}, "languages": ["ru-RU"],
                       "turn_detection": {"type": "server_vad", "threshold": .45, "silence_duration_ms": 950}},
-            "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": "denis", "role": "casual"},
+            **({} if text_only else {"output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": "denis", "role": "casual"}}),
         },
     }})
     async with asyncio.timeout(8):
@@ -121,7 +135,7 @@ async def speak(ws, instruction):
     await send(ws, {"type": "response.create", "response": {"instructions": instruction}})
 
 
-async def conversation(output, stopped, status, opener, input_device, interrupt=None, open_mic=False):
+async def conversation(output, stopped, status, opener, input_device, interrupt=None, open_mic=False, santa_voice=None):
     key = env("YANDEX_API_KEY")
     if not key:
         raise RuntimeError("API key unavailable")
@@ -138,7 +152,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
 
     async with websockets.connect(url, additional_headers={"Authorization": f"Api-Key {key}"},
                                   open_timeout=6, close_timeout=.3) as ws:
-        await setup(ws)
+        await setup(ws, text_only=santa_voice is not None)
         mic = sd.RawInputStream(samplerate=RATE, blocksize=BLOCK, device=input_device, channels=1,
                                 dtype="int16", callback=microphone)
         try:
@@ -156,23 +170,43 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
         listen_after = started
         cancel_event = None
         suppress_next_response = False
+        reply_text = []
+        synthesis = None
+        synth_cancel = None
+        greeting_text = ("Ну, здравствуй, дружок! Вот это встреча. С наступающим Новым годом! "
+                         "Скажи, что тебя в этом году порадовало?")
+
+        def stop_local_voice():
+            if synth_cancel is not None:
+                synth_cancel.set()
+            output.clear()
+
+        def synthesizing():
+            return synthesis is not None and not synthesis.done()
+
+        async def render_reply(text, cancelled):
+            status("Готовит ответ…")
+            audio = await asyncio.to_thread(santa_voice.render, text, cancelled)
+            if audio and not cancelled.is_set() and not stopped.is_set():
+                output.write(audio)
+                status("Говорит…")
 
         async def uplink():
             while True:
                 data = await mic_queue.get()
                 if not open_mic and (playing_response or awaiting_response is not None
-                                     or output.pending() or time.monotonic() < listen_after):
+                                     or synthesizing() or output.pending() or time.monotonic() < listen_after):
                     continue
                 await send(ws, {"type": "input_audio_buffer.append",
                                 "audio": base64.b64encode(data).decode("ascii")})
 
         async def downlink():
-            nonlocal speaking, playing_response, accepted_id, last_activity, prompted, awaiting_response, suppress_next_response
+            nonlocal speaking, playing_response, accepted_id, last_activity, prompted, awaiting_response, suppress_next_response, synthesis, synth_cancel
             async for raw in ws:
                 event = json.loads(raw)
                 kind = event["type"]
                 if kind == "input_audio_buffer.speech_started":
-                    output.clear()
+                    stop_local_voice()
                     playing_response = False
                     speaking = True
                     prompted = False
@@ -183,9 +217,13 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     awaiting_response = last_activity
                     status("Думает…")
                 elif kind == "response.created":
+                    reply_text.clear()
                     accepted_id = (event.get("response") or {}).get("id")
                     playing_response = not speaking and not suppress_next_response
                     suppress_next_response = False
+                elif kind == "response.output_text.delta" and santa_voice and playing_response:
+                    if event.get("response_id", accepted_id) == accepted_id:
+                        reply_text.append(event["delta"])
                 elif kind == "response.output_audio.delta" and playing_response:
                     if not accepted_id or event.get("response_id", accepted_id) == accepted_id:
                         output.write(base64.b64decode(event["delta"], validate=True))
@@ -194,6 +232,10 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                         status("Говорит…")
                 elif kind == "response.done":
                     if (event.get("response") or {}).get("id", accepted_id) == accepted_id:
+                        if santa_voice and playing_response and (text := "".join(reply_text).strip()):
+                            synth_cancel = Event()
+                            synthesis = asyncio.create_task(render_reply(text, synth_cancel))
+                            awaiting_response = None
                         playing_response = False
                     if (event.get("response") or {}).get("status") == "failed":
                         raise RuntimeError("Voice response failed")
@@ -211,7 +253,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                 now = time.monotonic()
                 if interrupt is not None and interrupt.is_set():
                     interrupt.clear()
-                    output.clear()
+                    stop_local_voice()
                     if playing_response and accepted_id:
                         cancel_event = uuid4().hex
                         await send(ws, {"type": "response.cancel", "response_id": accepted_id, "event_id": cancel_event})
@@ -222,7 +264,9 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     last_activity = now
                     listen_after = now
                     status("Твоя очередь. Говори.")
-                busy = playing_response or output.pending()
+                if synthesis is not None and synthesis.done():
+                    synthesis.result()
+                busy = playing_response or synthesizing() or output.pending()
                 if busy:
                     listen_after = now + .25
                 busy = busy or (not open_mic and now < listen_after)
@@ -230,16 +274,16 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     status("Твоя очередь. Говори.")
                 was_busy = busy
                 if goodbye_due is not None:
-                    if now >= goodbye_due or (not playing_response and not output.pending() and awaiting_response is None):
+                    if now >= goodbye_due or (not playing_response and not synthesizing() and not output.pending() and awaiting_response is None):
                         return
                     continue
                 if now - started >= 145 or (prompted and not speaking and now - last_activity >= 18):
                     awaiting_response = now
-                    goodbye_due = now + 5
+                    goodbye_due = now + (20 if santa_voice else 5)
                     await speak(ws, "Попрощайся одним коротким тёплым пожеланием, без вопроса.")
                 elif awaiting_response is not None and not speaking and now - awaiting_response >= 12:
                     raise TimeoutError("Voice response timeout")
-                elif speaking or playing_response or output.pending():
+                elif speaking or playing_response or synthesizing() or output.pending():
                     last_activity = now
                 elif not prompted and now - last_activity >= 12:
                     await speak(ws, "Мягко пригласи гостя продолжить словами: «Я слушаю тебя, дружок».")
@@ -249,12 +293,26 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
 
         tasks = [asyncio.create_task(fn()) for fn in (uplink, downlink, timing)]
         try:
-            status("На связи…")
-            await speak(ws, opener)
+            if santa_voice:
+                await send(ws, {"type": "conversation.item.create", "item": {
+                    "type": "message", "role": "assistant",
+                    "content": [{"type": "output_text", "text": greeting_text}],
+                }})
+                output.write(santa_voice.greeting)
+                awaiting_response = None
+                status("Говорит…")
+            else:
+                status("На связи…")
+                await speak(ws, opener)
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         finally:
+            if synth_cancel is not None:
+                synth_cancel.set()
+            if synthesis is not None:
+                synthesis.cancel()
+                await asyncio.gather(synthesis, return_exceptions=True)
             mic.abort()
             mic.close()
             for task in tasks:
@@ -262,7 +320,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def call(stopped, status, fallback, input_device=None, output_device=None, opener=None, offline=False, interrupt=None, open_mic=False):
+async def call(stopped, status, fallback, input_device=None, output_device=None, opener=None, offline=False, interrupt=None, open_mic=False, santa_voice=None):
     output = AudioOutput()
     stream = sd.RawOutputStream(samplerate=RATE, blocksize=BLOCK, device=output_device, channels=1,
                                 dtype="int16", callback=output.callback, latency="low")
@@ -287,7 +345,7 @@ async def call(stopped, status, fallback, input_device=None, output_device=None,
     async def run():
         if not offline:
             try:
-                await conversation(output, stopped, status, opener or random.choice(OPENERS), input_device, interrupt, open_mic)
+                await conversation(output, stopped, status, opener or random.choice(OPENERS), input_device, interrupt, open_mic, santa_voice)
                 return
             except (OSError, ValueError, RuntimeError, WebSocketException, sd.PortAudioError) as error:
                 LOG.warning("Voice session failure: %s", type(error).__name__)
@@ -307,10 +365,11 @@ async def call(stopped, status, fallback, input_device=None, output_device=None,
         if caller in done:
             caller.result()
     finally:
-        output.clear()
-        stream.abort()
-        stream.close()
         for task in (caller, watcher):
             if task is not None:
                 task.cancel()
+        output.clear()
+        await asyncio.sleep(.035)
+        stream.abort()
+        stream.close()
         await asyncio.gather(*(task for task in (caller, watcher) if task is not None), return_exceptions=True)

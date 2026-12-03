@@ -12,6 +12,7 @@ import sounddevice as sd
 
 from .catalog import DATA
 from .phone_call import RATE, OPENERS, call
+from .phone_voice import load_santa_voice
 
 
 def reserve_audio():
@@ -96,12 +97,19 @@ class Pilot:
 
     def worker(self, stopped, opener, offline, input_device, output_device, open_mic):
         try:
+            voice = None
+            if not offline:
+                self.queue.put(("status", "Загружаем голос №082…"))
+                voice = load_santa_voice(DATA / "phone-082.wav")
+            if stopped.is_set():
+                self.queue.put(("done", "Готов к звонку"))
+                return
             asyncio.run(call(stopped, lambda text: self.queue.put(("status", text)),
                              reserve_audio(), input_device, output_device, opener=opener,
-                             offline=offline, interrupt=self.interrupt, open_mic=open_mic))
-        except (OSError, ValueError, RuntimeError, sd.PortAudioError) as error:
+                             offline=offline, interrupt=self.interrupt, open_mic=open_mic, santa_voice=voice))
+        except (OSError, ValueError, RuntimeError, ImportError, sd.PortAudioError) as error:
             logging.warning("Audio pilot failure: %s", type(error).__name__)
-            self.queue.put(("done", "Проверь микрофон и наушники в настройках звука Windows."))
+            self.queue.put(("done", "Не удалось запустить звук или голос №082. Проверь устройства и файлы голоса."))
         else:
             self.queue.put(("done", "Готов к звонку"))
 
