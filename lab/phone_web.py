@@ -51,8 +51,7 @@ async def live(ws: WebSocket):
         tasks = []
 
         def state(value):
-            if packets.empty() or value != "Говорит…":
-                packets.put_nowait({"state": value})
+            packets.put_nowait({"state": value})
 
         async def receive():
             while True:

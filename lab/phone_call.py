@@ -279,11 +279,11 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                 if busy:
                     listen_after = now + .25
                 busy = busy or (not open_mic and now < listen_after)
+                if farewell_played and not busy and awaiting_response is None:
+                    return
                 if was_busy and not busy and not speaking and awaiting_response is None:
                     status("Твоя очередь. Говори.")
                 was_busy = busy
-                if farewell_played and not busy and awaiting_response is None:
-                    return
                 if goodbye_due is not None:
                     if now >= goodbye_due or (not playing_response and not synthesizing() and not output.pending() and awaiting_response is None):
                         return
