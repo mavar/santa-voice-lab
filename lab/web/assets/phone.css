@@ -20,3 +20,5 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
 .hint{font-size:.84rem;margin:14px 0 0;color:#e5e2c6}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:no-preference){.dialling .handset{animation:ring .38s alternate infinite}@keyframes ring{to{transform:rotate(-9deg)}}}
+.timing{font-size:clamp(.65rem,2.7vw,.82rem);font-variant-numeric:tabular-nums;white-space:nowrap;overflow-x:auto;margin:12px 0 0;color:var(--gold)}
+.timing:empty{display:none}

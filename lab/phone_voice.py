@@ -41,7 +41,7 @@ class SantaVoice:
         positions = np.arange(round(len(data) * target_rate / source_rate)) * source_rate / target_rate
         return np.interp(positions, np.arange(len(data)), data)
 
-    def render(self, text, cancelled):
+    def render(self, text, cancelled, emit=None):
         class VoiceCancelled(Exception):
             pass
 
@@ -49,34 +49,76 @@ class SantaVoice:
             if cancelled.is_set():
                 raise VoiceCancelled
 
+        def convert(audio, ending=False):
+            if not len(audio) or not np.isfinite(audio).all():
+                raise RuntimeError("Invalid Santa audio")
+            clip = self.resample(audio, 48000, 44100)
+            if ending and not text.rstrip().endswith("?"):
+                count = min(44100 * 3 // 5, len(clip) // 2)
+                if count:
+                    progress = np.linspace(0, 1, round(count * 1.09))
+                    positions = (count - 1) * (progress + .09 * progress * (1 - progress))
+                    clip = np.concatenate((clip[:-count], np.interp(positions, np.arange(count), clip[-count:])
+                                          * (1 - .13 * progress)))
+            return np.rint(np.clip(clip, -.88, .88) * 32767).astype("<i2").tobytes()
+
         try:
             with self.lock:
                 check_cancelled()
                 request = self.runtime.build_voice_clone_request_rows(self.reference, self.tokenizer.encode(text))
-                frames = self.runtime.generate_audio_frames(request, on_frame=check_cancelled)
-                check_cancelled()
-                if not frames:
-                    raise RuntimeError("Empty Santa audio")
-                channels, count = self.runtime.decode_full_audio(frames)
-                audio = np.mean(np.stack(channels), axis=0)[:count]
-            check_cancelled()
+                if emit is None:
+                    frames = self.runtime.generate_audio_frames(request, on_frame=check_cancelled)
+                    if not frames:
+                        raise RuntimeError("Empty Santa audio")
+                    channels, count = self.runtime.decode_full_audio(frames)
+                    check_cancelled()
+                    return convert(np.mean(np.stack(channels), axis=0)[:count], ending=True)
+
+                decoder = self.runtime.codec_streaming_session
+                decoder.reset()
+                pending = []
+                retained = np.empty(0, dtype=np.float32)
+                holding = True
+
+                def decode_batch():
+                    nonlocal retained, holding
+                    check_cancelled()
+                    if not pending:
+                        return
+                    decoded = decoder.run_frames(pending)
+                    pending.clear()
+                    if decoded is None:
+                        return
+                    channels, count = decoded
+                    if count:
+                        retained = np.concatenate((retained, channels[0, :, :count].mean(axis=0)))
+                    # Keep a lead to avoid audio gaps and retain the closing syllables for the final contour.
+                    minimum = 48000 * (2 if holding else .64)
+                    if len(retained) >= minimum:
+                        hold = 48000 * 3 // 5
+                        emit(convert(retained[:-hold]))
+                        retained = retained[-hold:]
+                        holding = False
+
+                def on_frame(_frames, _step, frame):
+                    check_cancelled()
+                    pending.append(list(frame))
+                    if len(pending) >= 8:
+                        decode_batch()
+
+                try:
+                    frames = self.runtime.generate_audio_frames(request, on_frame=on_frame)
+                    if not frames:
+                        raise RuntimeError("Empty Santa audio")
+                    decode_batch()
+                    check_cancelled()
+                    if len(retained):
+                        emit(convert(retained, ending=True))
+                finally:
+                    decoder.reset()
         except VoiceCancelled:
-            return b""
-        if not len(audio) or not np.isfinite(audio).all():
-            raise RuntimeError("Invalid Santa audio")
-        clip = self.resample(audio, 48000, 44100)
-        # Slow and lower the last syllables gradually while keeping questions rising.
-        if not text.rstrip().endswith("?"):
-            tail_size = min(44100 * 3 // 5, len(clip) // 4)
-            if tail_size:
-                tail = clip[-tail_size:]
-                progress = np.linspace(0, 1, round(tail_size * 1.09))
-                positions = (tail_size - 1) * (progress + .09 * progress * (1 - progress))
-                ending = np.interp(positions, np.arange(tail_size), tail)
-                ending *= 1 - .13 * progress
-                clip = np.concatenate((clip[:-tail_size], ending))
-        clip *= .88 / max(.88, np.max(np.abs(clip)))
-        return np.rint(clip * 32767).astype("<i2").tobytes()
+            pass
+        return b""
 
 
 @lru_cache(maxsize=1)

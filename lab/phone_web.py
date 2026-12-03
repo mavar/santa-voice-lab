@@ -80,7 +80,8 @@ async def live(ws: WebSocket):
             voice = await asyncio.to_thread(load_santa_voice, DATA / "phone-082.wav")
             await asyncio.sleep(max(0, 2.4 - (time.monotonic() - start)))
             await conversation(output, stop, state, OPENERS[0], None, interrupt=interrupt,
-                               santa_voice=voice, input_source=microphone)
+                               santa_voice=voice, input_source=microphone,
+                               metrics=lambda data: packets.put_nowait({"timings": data}))
             while output.pending():
                 await asyncio.sleep(.05)
 

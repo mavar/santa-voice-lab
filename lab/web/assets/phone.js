@@ -1,6 +1,22 @@
 const get = id => document.getElementById(id);
 const dial = get('dial'), hangup = get('hangup'), interrupt = get('interrupt');
-const state = get('state');
+const state = get('state'), timing = get('timing');
+
+function showTiming(session) {
+  const values = session.timings;
+  if (!values) return;
+  const seconds = value => value == null ? '—' : value.toFixed(1).replace('.', ',') + ' с';
+  const elapsed = (performance.now() - values.since) / 1000;
+  timing.textContent = 'Текст ' + seconds(values.stage === 'text' ? elapsed : values.text)
+    + ' · Голос ' + seconds(values.stage === 'voice' ? elapsed : values.voice)
+    + ' · До звука ' + seconds(values.stage === 'audio' ? values.total : null);
+}
+function updateTiming(session, message) {
+  if (message.stage === 'text') session.timings = {};
+  session.timings = {...session.timings,...message,since:performance.now()};
+  showTiming(session);
+}
+
 let call;
 
 function show(text) {
@@ -81,6 +97,7 @@ function close(session, message) {
   if (call!==session) return;
   call=null;
   clearInterval(session.timer);
+  clearInterval(session.timingTimer);
   stopAudio(session);
   if(session.ws?.readyState===WebSocket.OPEN) session.ws.send('hangup');
   session.ws?.close();
@@ -101,6 +118,8 @@ dial.onclick=async()=>{
   master.connect(audio.destination);
   const session={audio,master,sources:new Map(),received:false};
   call=session;
+  timing.textContent='';
+  session.timingTimer=setInterval(()=>showTiming(session),150);
   dial.hidden=true; hangup.hidden=false;
   show('Разрешите доступ к микрофону…');
   try {
@@ -122,10 +141,12 @@ dial.onclick=async()=>{
     ws.onmessage=event=>{
       if(call!==session)return;
       if(typeof event.data!=='string'){play(session,event.data);return;}
-      const {state: label}=JSON.parse(event.data);
+      const packet=JSON.parse(event.data);
+      if(packet.timings){updateTiming(session,packet.timings);return;}
+      const label=packet.state;
       if(label==='cut'){stopAudio(session);return;}
       session.lastState=label; show(label);
-      interrupt.hidden=!(label==='Говорит…'||label==='Готовит ответ…');
+      interrupt.hidden=!(label==='Говорит…'||label==='Озвучивает…'||label==='Готовит текст…');
     };
     ws.onclose=()=>{
       const message = session.lastState.includes('недоступна') || session.lastState.includes('Попробуйте')
