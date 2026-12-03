@@ -89,8 +89,7 @@ def index(request: Request):
     return FileResponse(WEB / "index.html")
 
 @app.get("/phone")
-def phone(request: Request):
-    authorize(request)
+def phone():
     return FileResponse(WEB / "phone.html")
 
 @app.websocket("/phone/live")
@@ -98,15 +97,12 @@ async def phone_proxy(ws: WebSocket):
     if ws.headers.get("origin") != f"https://{ws.headers.get('host')}":
         await ws.close(code=1008)
         return
-    try:
-        authorize(ws)
-    except HTTPException:
-        await ws.close(code=1008)
-        return
     await ws.accept()
     tasks = []
     try:
-        async with websockets.connect("ws://127.0.0.1:18766/live", open_timeout=4, max_size=2**21) as backend:
+        minutes = 10 if ws.query_params.get("minutes") == "10" else 5
+        async with websockets.connect(f"ws://127.0.0.1:18766/live?minutes={minutes}",
+                                      open_timeout=4, max_size=2**21) as backend:
             async def to_backend():
                 while True:
                     message = await ws.receive()
