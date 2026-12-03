@@ -29,44 +29,76 @@ class Pilot:
         self.window = window
         self.queue = SimpleQueue()
         self.stopped = None
+        self.interrupt = Event()
+        self.open_mic = tk.BooleanVar(value=False)
         self.closing = False
         self.opener_number = 0
         self.state = tk.StringVar(value="Готов к звонку")
         self.offline = tk.BooleanVar(value=False)
 
         window.title("Звонок Деду Морозу")
-        window.minsize(410, 260)
+        window.minsize(460, 430)
         frame = ttk.Frame(window, padding=22)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="Звонок Деду Морозу", font=("Segoe UI", 21, "bold")).pack(anchor="w")
         ttk.Label(frame, text="Надень наушники, чтобы Дед Мороз не слышал свой голос.",
                   wraplength=365).pack(anchor="w", pady=(6, 12))
         ttk.Label(frame, textvariable=self.state, font=("Segoe UI", 14)).pack(anchor="w", pady=(0, 10))
+        self.input_picker, self.input_devices = self.device_picker(frame, "Микрофон", "input")
+        self.output_picker, self.output_devices = self.device_picker(frame, "Куда выводить звук", "output")
         self.start = ttk.Button(frame, text="Снять трубку", command=self.start_call)
         self.start.pack(fill="x", pady=3)
         self.stop = ttk.Button(frame, text="Положить трубку", command=self.end_call, state="disabled")
         self.stop.pack(fill="x", pady=3)
+        self.interrupt_button = ttk.Button(frame, text="Перебить", command=self.interrupt.set, state="disabled")
+        self.interrupt_button.pack(fill="x", pady=3)
+        self.overlap = ttk.Checkbutton(frame, text="Перебивать голосом (только с наушниками)",
+                                       variable=self.open_mic)
+        self.overlap.pack(anchor="w", pady=(8, 0))
         self.reserve = ttk.Checkbutton(frame, text="Проверить режим без интернета", variable=self.offline)
         self.reserve.pack(anchor="w", pady=(8, 0))
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.after(50, self.poll)
 
+    @staticmethod
+    def device_picker(frame, label, kind):
+        ttk.Label(frame, text=label).pack(anchor="w")
+        devices = [(None, "Как в Windows")]
+        hosts = sd.query_hostapis()
+        for index, device in enumerate(sd.query_devices()):
+            if device["max_" + kind + "_channels"]:
+                host = hosts[device["hostapi"]]["name"]
+                devices.append((index, f"{device['name']} · {host}"))
+        picker = ttk.Combobox(frame, values=[name for _, name in devices], state="readonly")
+        picker.current(0)
+        picker.pack(fill="x", pady=(2, 8))
+        return picker, devices
+
     def start_call(self):
         if self.stopped is not None:
             return
         self.stopped = Event()
+        self.interrupt.clear()
         opener = OPENERS[self.opener_number % len(OPENERS)]
         self.opener_number += 1
         self.state.set("Соединяемся…")
         self.start.configure(state="disabled")
         self.reserve.configure(state="disabled")
         self.stop.configure(state="normal")
-        Thread(target=self.worker, args=(self.stopped, opener, self.offline.get()), daemon=True).start()
+        self.overlap.configure(state="disabled")
+        self.interrupt_button.configure(state="normal")
+        input_device = self.input_devices[self.input_picker.current()][0]
+        output_device = self.output_devices[self.output_picker.current()][0]
+        for picker in (self.input_picker, self.output_picker):
+            picker.configure(state="disabled")
+        Thread(target=self.worker, args=(self.stopped, opener, self.offline.get(),
+                                         input_device, output_device, self.open_mic.get()), daemon=True).start()
 
-    def worker(self, stopped, opener, offline):
+    def worker(self, stopped, opener, offline, input_device, output_device, open_mic):
         try:
             asyncio.run(call(stopped, lambda text: self.queue.put(("status", text)),
-                             reserve_audio(), opener=opener, offline=offline))
+                             reserve_audio(), input_device, output_device, opener=opener,
+                             offline=offline, interrupt=self.interrupt, open_mic=open_mic))
         except (OSError, ValueError, RuntimeError, sd.PortAudioError) as error:
             logging.warning("Audio pilot failure: %s", type(error).__name__)
             self.queue.put(("done", "Проверь микрофон и наушники в настройках звука Windows."))
@@ -98,6 +130,10 @@ class Pilot:
                     self.start.configure(state="normal")
                     self.reserve.configure(state="normal")
                     self.stop.configure(state="disabled")
+                    self.overlap.configure(state="normal")
+                    self.interrupt_button.configure(state="disabled")
+                    for picker in (self.input_picker, self.output_picker):
+                        picker.configure(state="readonly")
                     self.state.set(text)
                 elif self.stopped and not self.stopped.is_set():
                     self.state.set(text)

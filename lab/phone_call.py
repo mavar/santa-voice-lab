@@ -10,6 +10,7 @@ import time
 from collections import deque
 from threading import Lock
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import numpy as np
 import sounddevice as sd
@@ -22,7 +23,7 @@ MODEL = "speech-realtime-max-tts-live/latest"
 FOLDER = "b1g3g5kba21l4rrfoiue"
 ENDPOINT = "wss://ai.api.cloud.yandex.net/v1/realtime/openai"
 PROMPT = (
-    "Ты добрый Дед Мороз на новогоднем празднике для взрослых. Говори по-русски коротко, "
+    "Ты добрый Дед Мороз на новогоднем празднике для взрослых. Говори по-русски, обычно двумя или тремя законченными предложениями, "
     "тепло и естественно, по одному вопросу. Слушай ответ и отталкивайся от него. "
     "Предложи вспомнить радость, мечту или доброе дело. Не проси и не повторяй личные данные. "
     "Не обещай подарков или исполнения желаний. На провокации спокойно переводи разговор к празднику. "
@@ -99,7 +100,7 @@ async def setup(ws):
         "type": "realtime", "output_modalities": ["audio"], "instructions": PROMPT,
         "audio": {
             "input": {"format": {"type": "audio/pcm", "rate": RATE}, "languages": ["ru-RU"],
-                      "turn_detection": {"type": "server_vad", "threshold": .55, "silence_duration_ms": 500}},
+                      "turn_detection": {"type": "server_vad", "threshold": .45, "silence_duration_ms": 950}},
             "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": "denis", "role": "casual"},
         },
     }})
@@ -120,7 +121,7 @@ async def speak(ws, instruction):
     await send(ws, {"type": "response.create", "response": {"instructions": instruction}})
 
 
-async def conversation(output, stopped, status, opener, input_device):
+async def conversation(output, stopped, status, opener, input_device, interrupt=None, open_mic=False):
     key = env("YANDEX_API_KEY")
     if not key:
         raise RuntimeError("API key unavailable")
@@ -152,15 +153,21 @@ async def conversation(output, stopped, status, opener, input_device):
         started = last_activity
         prompted = False
         awaiting_response = started
+        listen_after = started
+        cancel_event = None
+        suppress_next_response = False
 
         async def uplink():
             while True:
                 data = await mic_queue.get()
+                if not open_mic and (playing_response or awaiting_response is not None
+                                     or output.pending() or time.monotonic() < listen_after):
+                    continue
                 await send(ws, {"type": "input_audio_buffer.append",
                                 "audio": base64.b64encode(data).decode("ascii")})
 
         async def downlink():
-            nonlocal speaking, playing_response, accepted_id, last_activity, prompted, awaiting_response
+            nonlocal speaking, playing_response, accepted_id, last_activity, prompted, awaiting_response, suppress_next_response
             async for raw in ws:
                 event = json.loads(raw)
                 kind = event["type"]
@@ -169,7 +176,7 @@ async def conversation(output, stopped, status, opener, input_device):
                     playing_response = False
                     speaking = True
                     prompted = False
-                    status("Слушает…")
+                    status("Слышу твой голос…")
                 elif kind == "input_audio_buffer.speech_stopped":
                     speaking = False
                     last_activity = time.monotonic()
@@ -177,7 +184,8 @@ async def conversation(output, stopped, status, opener, input_device):
                     status("Думает…")
                 elif kind == "response.created":
                     accepted_id = (event.get("response") or {}).get("id")
-                    playing_response = not speaking
+                    playing_response = not speaking and not suppress_next_response
+                    suppress_next_response = False
                 elif kind == "response.output_audio.delta" and playing_response:
                     if not accepted_id or event.get("response_id", accepted_id) == accepted_id:
                         output.write(base64.b64decode(event["delta"], validate=True))
@@ -190,25 +198,42 @@ async def conversation(output, stopped, status, opener, input_device):
                     if (event.get("response") or {}).get("status") == "failed":
                         raise RuntimeError("Voice response failed")
                 elif kind == "error":
-                    raise RuntimeError("Realtime returned an error")
+                    if cancel_event is None or (event.get("error") or {}).get("event_id") != cancel_event:
+                        raise RuntimeError("Realtime returned an error")
             raise RuntimeError("Realtime connection closed")
 
         async def timing():
-            nonlocal prompted, last_activity, awaiting_response
+            nonlocal prompted, last_activity, awaiting_response, playing_response, listen_after, cancel_event, suppress_next_response
             goodbye_due = None
             was_busy = False
             while True:
                 await asyncio.sleep(.05)
                 now = time.monotonic()
+                if interrupt is not None and interrupt.is_set():
+                    interrupt.clear()
+                    output.clear()
+                    if playing_response and accepted_id:
+                        cancel_event = uuid4().hex
+                        await send(ws, {"type": "response.cancel", "response_id": accepted_id, "event_id": cancel_event})
+                    elif awaiting_response is not None:
+                        suppress_next_response = True
+                    playing_response = False
+                    awaiting_response = None
+                    last_activity = now
+                    listen_after = now
+                    status("Твоя очередь. Говори.")
                 busy = playing_response or output.pending()
+                if busy:
+                    listen_after = now + .25
+                busy = busy or (not open_mic and now < listen_after)
                 if was_busy and not busy and not speaking and awaiting_response is None:
-                    status("Слушает…")
+                    status("Твоя очередь. Говори.")
                 was_busy = busy
                 if goodbye_due is not None:
                     if now >= goodbye_due or (not playing_response and not output.pending() and awaiting_response is None):
                         return
                     continue
-                if now - started >= 145 or (prompted and not speaking and now - last_activity >= 13):
+                if now - started >= 145 or (prompted and not speaking and now - last_activity >= 18):
                     awaiting_response = now
                     goodbye_due = now + 5
                     await speak(ws, "Попрощайся одним коротким тёплым пожеланием, без вопроса.")
@@ -216,7 +241,7 @@ async def conversation(output, stopped, status, opener, input_device):
                     raise TimeoutError("Voice response timeout")
                 elif speaking or playing_response or output.pending():
                     last_activity = now
-                elif not prompted and now - last_activity >= 10:
+                elif not prompted and now - last_activity >= 12:
                     await speak(ws, "Мягко пригласи гостя продолжить словами: «Я слушаю тебя, дружок».")
                     prompted = True
                     last_activity = now
@@ -237,7 +262,7 @@ async def conversation(output, stopped, status, opener, input_device):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def call(stopped, status, fallback, input_device=None, output_device=None, opener=None, offline=False):
+async def call(stopped, status, fallback, input_device=None, output_device=None, opener=None, offline=False, interrupt=None, open_mic=False):
     output = AudioOutput()
     stream = sd.RawOutputStream(samplerate=RATE, blocksize=BLOCK, device=output_device, channels=1,
                                 dtype="int16", callback=output.callback, latency="low")
@@ -262,7 +287,7 @@ async def call(stopped, status, fallback, input_device=None, output_device=None,
     async def run():
         if not offline:
             try:
-                await conversation(output, stopped, status, opener or random.choice(OPENERS), input_device)
+                await conversation(output, stopped, status, opener or random.choice(OPENERS), input_device, interrupt, open_mic)
                 return
             except (OSError, ValueError, RuntimeError, WebSocketException, sd.PortAudioError) as error:
                 LOG.warning("Voice session failure: %s", type(error).__name__)
