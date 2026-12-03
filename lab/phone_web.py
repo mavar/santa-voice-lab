@@ -38,7 +38,11 @@ def load_recordings():
     recordings = {}
     try:
         for key in STORY_LINES:
-            with wave.open(str(DATA / "phone-script-v2" / f"{key}.wav"), "rb") as source:
+            previous = DATA / "phone-script-v1" / f"{key}.wav"
+            path = previous if key in {"joy", "effort", "wish", "prompt"} and previous.is_file() else (
+                DATA / "phone-script-v2" / f"{key}.wav"
+            )
+            with wave.open(str(path), "rb") as source:
                 if (source.getframerate(), source.getnchannels(), source.getsampwidth()) != (RATE, 1, 2):
                     raise ValueError("Unexpected audio format")
                 if not 0 < source.getnframes() <= RATE * 12:

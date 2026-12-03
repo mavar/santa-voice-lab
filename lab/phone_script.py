@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 from threading import Event
 import wave
-from .phone_story import CUES, GOODBYE, GREETING
+from .phone_story import CUES, GOODBYE
 
 RATE = 44100
 LINES = {
@@ -13,7 +13,7 @@ LINES = {
     "goodbye": "Пусть новый год тебя порадует! А мне пора к оленям. До встречи!",
     "prompt": "Я слушаю тебя, дружок.",
 }
-STORY_LINES = {**LINES, "greeting": GREETING, "goodbye": GOODBYE, **CUES}
+STORY_LINES = {**LINES, "goodbye": GOODBYE, **CUES}
 ROUTING = (
     "В веб-звонке сперва попробуй выбрать готовую реплику. "
     "Если она подходит, твой полный ответ должен состоять из одного кода: "

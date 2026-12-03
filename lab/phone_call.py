@@ -199,8 +199,6 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
         synth_cancel = None
         greeting_text = ("Ну, здравствуй, дружок! Вот это встреча. С наступающим Новым годом! "
                          "Скажи, что тебя в этом году порадовало?")
-        if story and recordings:
-            greeting_text = phone_story.GREETING
 
         def stop_local_voice():
             nonlocal cue_listen_until
@@ -449,7 +447,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     "type": "message", "role": "assistant",
                     "content": [{"type": "output_text", "text": greeting_text}],
                 }})
-                output.write(recordings["greeting"] if story and recordings else santa_voice.greeting)
+                output.write(santa_voice.greeting)
                 awaiting_response = None
                 status("Говорит…")
             else:
