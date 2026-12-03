@@ -6,11 +6,16 @@ body{margin:0;min-height:100svh;display:grid;place-items:center;background:radia
 .canopy{margin:0 -8px;height:24px;border:3px solid var(--ink);border-radius:26px 26px 6px 6px;background:var(--cream);box-shadow:0 6px 0 #12272c}
 .frame{padding:20px clamp(15px,5vw,30px) 25px;border:3px solid var(--ink);border-top:0;border-radius:4px 4px 20px 20px;background:var(--fir);text-align:center;box-shadow:inset 0 0 0 6px var(--pine),0 12px 0 #10232b}
 h1{font:800 clamp(34px,10vw,52px)/.96 Georgia,serif;letter-spacing:-.045em;margin:4px 0 18px;text-shadow:0 3px var(--ink)}
-.window{min-height:119px;display:flex;align-items:center;justify-content:space-evenly;gap:8px;padding:8px;border:3px solid var(--ink);border-radius:48% 48% 12px 12px / 18% 18% 12px 12px;background:#d9e3d2;color:var(--red);box-shadow:inset 0 -7px #b4c6b6}
-.portrait{width:clamp(65px,24vw,104px);height:auto;aspect-ratio:1;border:3px solid #f5ce85;border-radius:50%;box-shadow:0 2px 0 #3f624a}
-.number{display:grid;justify-items:center;color:#28483e;font-size:clamp(.65rem,3vw,.78rem);font-weight:bold}
-.handset{color:var(--red);font:clamp(38px,12vw,66px)/1 Georgia,serif;text-shadow:1px 2px #8f382e}
-.tree{font-size:clamp(21px,7vw,32px)}
+.window{display:grid;place-items:center;padding:10px;border:3px solid var(--ink);border-radius:48% 48% 12px 12px / 18% 18% 12px 12px;background:#d9e3d2;box-shadow:inset 0 -7px #b4c6b6}
+.retro-phone{position:relative;width:min(100%,260px);aspect-ratio:1.55}
+.phone-body{position:absolute;inset:23% 5% 7%;display:grid;place-items:center;border:3px solid #522523;border-radius:38% 38% 16% 16% / 65% 65% 24% 24%;background:linear-gradient(#bc5141,#97362d 63%,#76302b);box-shadow:inset 0 2px #df8069,0 5px #789689}
+.handset{position:absolute;z-index:1;inset:6% 3% auto;height:27%;border:3px solid #522523;border-radius:49% 49% 23% 23% / 66% 66% 36% 36%;background:linear-gradient(#c45948,#8f332a);box-shadow:inset 0 3px #dd826b}
+.handset::before,.handset::after{content:"";position:absolute;bottom:-16%;width:23%;height:68%;border:3px solid #522523;border-radius:38%;background:#a84637}
+.handset::before{left:-1%;transform:rotate(12deg)}
+.handset::after{right:-1%;transform:rotate(-12deg)}
+.phone-dial{position:relative;width:38%;aspect-ratio:1;margin-top:8%;display:grid;place-items:center;border:3px solid #603b2d;border-radius:50%;background:#f2d89b;box-shadow:inset 0 0 0 5px #ddb97f,0 3px #713128}
+.phone-dial::before{content:"";position:absolute;inset:9%;border:3px dotted #885c40;border-radius:50%}
+.portrait{width:63%;height:auto;aspect-ratio:1;border:2px solid #f5ce85;border-radius:50%;z-index:1}
 .countdown{margin:10px 0 0;color:var(--gold);font-size:.9rem;font-variant-numeric:tabular-nums}
 .duration{display:flex;justify-content:center;align-items:center;gap:8px;margin:0 0 10px;font-size:.88rem}
 .duration select{font:inherit;padding:5px 8px;border-radius:8px;background:var(--pine);color:var(--cream)}

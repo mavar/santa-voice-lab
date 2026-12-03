@@ -193,10 +193,12 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
         last_recording = None
         empty_retry = False
         closing_turn = None
-        last_cue_turn = -2
+        last_cue_turn = None
         cue_index = 0
         cue_listen_until = 0
-        last_synthesis_delay = None
+        audible_turn = None
+        cues = [recordings[key] for key in reversed(phone_story.CUES)
+                if recordings and len(recordings[key]) <= RATE * 2 * 2.6]
         synthesis = None
         synth_cancel = None
         greeting_text = ("Ну, здравствуй, дружок! Вот это встреча. С наступающим Новым годом! "
@@ -215,18 +217,17 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
             return synthesis is not None and not synthesis.done()
 
         async def render_reply(text, cancelled, turn, began_turn):
-            nonlocal last_cue_turn, cue_index
             status("Озвучивает…")
             first = None
             began = time.monotonic()
 
             def ready(audio):
-                nonlocal first, awaiting_response, last_synthesis_delay
+                nonlocal first, awaiting_response, audible_turn
                 if cancelled.is_set() or stopped.is_set():
                     return
                 if first is None:
                     first = time.monotonic()
-                    last_synthesis_delay = first - began
+                    audible_turn = turn
                     awaiting_response = None
                     if metrics:
                         metrics({"stage": "audio", "turn": turn, "voice": first - began,
@@ -239,35 +240,8 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
             def emit(audio):
                 loop.call_soon_threadsafe(ready, audio)
 
-            async def bridge():
-                nonlocal last_cue_turn, cue_index, cue_listen_until
-                keys = tuple(key for key in phone_story.CUES if len(recordings[key]) <= RATE * 2 * 2.6)
-                if not keys:
-                    return
-                cue = recordings[keys[cue_index % len(keys)]]
-                cue_seconds = len(cue) / (RATE * 2)
-                delay = 1.65 if last_synthesis_delay is None else min(2.4, max(1.35, last_synthesis_delay - cue_seconds))
-                await asyncio.sleep(delay)
-                if first is not None or cancelled.is_set() or stopped.is_set() or speaking:
-                    return
-                cue_index += 1
-                last_cue_turn = turn
-                if metrics:
-                    metrics({"stage": "cue", "turn": turn})
-                if trace:
-                    trace(turn, "bridge_pcm", time.monotonic() - began_turn)
-                cue_listen_until = time.monotonic() + cue_seconds + .25
-                output.write(cue)
-
             measure = (lambda name, seconds: trace(turn, name, seconds)) if trace else None
-            cue_task = (asyncio.create_task(bridge()) if story and recordings and turn > 1
-                        and turn - last_cue_turn >= 3 and closing_turn is None else None)
-            try:
-                await asyncio.to_thread(santa_voice.render, text, cancelled, emit, measure)
-            finally:
-                if cue_task:
-                    cue_task.cancel()
-                    await asyncio.gather(cue_task, return_exceptions=True)
+            await asyncio.to_thread(santa_voice.render, text, cancelled, emit, measure)
             if first is None and not cancelled.is_set():
                 raise RuntimeError("No audio from Santa voice")
 
@@ -385,6 +359,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
 
         async def timing():
             nonlocal prompted, last_activity, awaiting_response, playing_response, listen_after, cancel_event, suppress_next_response, closing_turn
+            nonlocal last_cue_turn, cue_index, cue_listen_until
             goodbye_due = None
             was_busy = False
             while True:
@@ -405,6 +380,19 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     status("Твоя очередь. Говори.")
                 if synthesis is not None and synthesis.done() and not synthesis.cancelled():
                     synthesis.result()
+                if (story and cues and turn_started is not None and now - turn_started >= 1.3
+                        and not speaking and not farewell_played and not output.pending()
+                        and last_cue_turn != guest_turns and audible_turn != guest_turns
+                        and (awaiting_response is not None or synthesizing())):
+                    cue = cues[cue_index % len(cues)]
+                    cue_index += 1
+                    last_cue_turn = guest_turns
+                    if metrics:
+                        metrics({"stage": "cue", "turn": guest_turns})
+                    if trace:
+                        trace(guest_turns, "bridge_pcm", now - turn_started)
+                    cue_listen_until = now + len(cue) / (RATE * 2) + .25
+                    output.write(cue)
                 busy = playing_response or synthesizing() or output.pending()
                 if busy:
                     listen_after = now + .25

@@ -132,7 +132,7 @@ class SantaVoice:
                     decode_batch()
                     check_cancelled()
                     if len(retained):
-                        emit(convert(retained, ending=True))
+                        emit(convert(retained))
                 finally:
                     decoder.reset()
         except VoiceCancelled:

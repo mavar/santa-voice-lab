@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#172e39">
 <title>Звонок Деду Морозу</title>
-<link rel="stylesheet" href="/assets/phone.css?v=3">
+<link rel="stylesheet" href="/assets/phone.css?v=4">
 <script type="module" src="/assets/phone.js?v=3"></script>
 </head>
 <body>
@@ -15,12 +15,14 @@
   <section class="frame" aria-label="Телефонная будка">
     <h1>Звонок<br>Деду Морозу</h1>
     <div class="window">
-      <img class="portrait" src="/assets/santa-portrait.jpg" alt="Рисованный Дед Мороз с белой бородой" width="104" height="104">
-      <div class="number" aria-hidden="true">
-      <span class="handset">☎</span>
-      <span>Сказочная линия</span>
+      <div class="retro-phone">
+        <div class="handset" aria-hidden="true"></div>
+        <div class="phone-body">
+          <div class="phone-dial">
+            <img class="portrait" src="/assets/santa-portrait.jpg" alt="Дед Мороз" width="56" height="56">
+          </div>
+        </div>
       </div>
-      <span class="tree" aria-hidden="true">🎄</span>
     </div>
     <p class="countdown" id="countdown" aria-label="Обратный отсчёт по московскому времени"></p>
     <p id="state" class="state" role="status">Линия свободна</p>
