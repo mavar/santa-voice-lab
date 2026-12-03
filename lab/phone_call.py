@@ -16,6 +16,7 @@ import numpy as np
 import sounddevice as sd
 import websockets
 from websockets.exceptions import WebSocketException
+from .phone_script import ROUTING, reply_key
 
 RATE = 44100
 BLOCK = RATE // 50
@@ -112,12 +113,13 @@ def connection_tone():
     return (np.sin(2 * np.pi * 440 * time_axis) * envelope * 3600).astype("<i2").tobytes()
 
 
-async def setup(ws, text_only=False):
+async def setup(ws, text_only=False, scripted=False, silence_ms=950):
     await send(ws, {"type": "session.update", "session": {
-        "type": "realtime", "output_modalities": ["text" if text_only else "audio"], "instructions": PROMPT,
+        "type": "realtime", "output_modalities": ["text" if text_only else "audio"],
+        "instructions": PROMPT + (" " + ROUTING if scripted else ""),
         "audio": {
             "input": {"format": {"type": "audio/pcm", "rate": RATE}, "languages": ["ru-RU"],
-                      "turn_detection": {"type": "server_vad", "threshold": .45, "silence_duration_ms": 950}},
+                      "turn_detection": {"type": "server_vad", "threshold": .45, "silence_duration_ms": silence_ms}},
             **({} if text_only else {"output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": "denis", "role": "casual"}}),
         },
     }})
@@ -138,7 +140,9 @@ async def speak(ws, instruction):
     await send(ws, {"type": "response.create", "response": {"instructions": instruction}})
 
 
-async def conversation(output, stopped, status, opener, input_device, interrupt=None, open_mic=False, santa_voice=None, input_source=None, metrics=None):
+async def conversation(output, stopped, status, opener, input_device, interrupt=None, open_mic=False,
+                       santa_voice=None, input_source=None, metrics=None, recordings=None,
+                       silence_ms=950, trace=None):
     key = env("YANDEX_API_KEY")
     if not key:
         raise RuntimeError("API key unavailable")
@@ -155,7 +159,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
 
     async with websockets.connect(url, additional_headers={"Authorization": f"Api-Key {key}"},
                                   open_timeout=6, close_timeout=.3) as ws:
-        await setup(ws, text_only=santa_voice is not None)
+        await setup(ws, text_only=santa_voice is not None, scripted=bool(recordings), silence_ms=silence_ms)
         mic = None
         if input_source is None:
             mic = sd.RawInputStream(samplerate=RATE, blocksize=BLOCK, device=input_device, channels=1,
@@ -180,6 +184,9 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
         turn_started = None
         text_ready = None
         reply_text = []
+        first_text = None
+        last_recording = None
+        empty_retry = False
         synthesis = None
         synth_cancel = None
         greeting_text = ("Ну, здравствуй, дружок! Вот это встреча. С наступающим Новым годом! "
@@ -188,12 +195,14 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
         def stop_local_voice():
             if synth_cancel is not None:
                 synth_cancel.set()
+            if synthesis is not None and not synthesis.done():
+                synthesis.cancel()
             output.clear()
 
         def synthesizing():
             return synthesis is not None and not synthesis.done()
 
-        async def render_reply(text, cancelled):
+        async def render_reply(text, cancelled, turn, began_turn):
             status("Озвучивает…")
             first = None
             began = time.monotonic()
@@ -206,15 +215,18 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     first = time.monotonic()
                     awaiting_response = None
                     if metrics:
-                        metrics({"stage": "audio", "voice": first - began,
-                                 "total": first - (turn_started or began)})
+                        metrics({"stage": "audio", "turn": turn, "voice": first - began,
+                                 "total": first - began_turn, "source": "live"})
+                    if trace:
+                        trace(turn, "server_first_pcm", first - began_turn)
                     status("Говорит…")
                 output.write(audio)
 
             def emit(audio):
                 loop.call_soon_threadsafe(ready, audio)
 
-            await asyncio.to_thread(santa_voice.render, text, cancelled, emit)
+            measure = (lambda name, seconds: trace(turn, name, seconds)) if trace else None
+            await asyncio.to_thread(santa_voice.render, text, cancelled, emit, measure)
             if first is None and not cancelled.is_set():
                 raise RuntimeError("No audio from Santa voice")
 
@@ -228,7 +240,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                                 "audio": base64.b64encode(data).decode("ascii")})
 
         async def downlink():
-            nonlocal speaking, playing_response, accepted_id, last_activity, prompted, awaiting_response, suppress_next_response, synthesis, synth_cancel, guest_turns, farewell_played, turn_started, text_ready
+            nonlocal speaking, playing_response, accepted_id, last_activity, prompted, awaiting_response, suppress_next_response, synthesis, synth_cancel, guest_turns, farewell_played, turn_started, text_ready, first_text, last_recording, empty_retry
             async for raw in ws:
                 event = json.loads(raw)
                 kind = event["type"]
@@ -243,18 +255,24 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     last_activity = time.monotonic()
                     awaiting_response = last_activity
                     guest_turns += 1
+                    empty_retry = False
                     turn_started = last_activity
                     text_ready = None
                     if metrics:
-                        metrics({"stage": "text"})
+                        metrics({"stage": "text", "turn": guest_turns})
                     status("Готовит текст…")
                 elif kind == "response.created":
                     reply_text.clear()
+                    first_text = None
                     accepted_id = (event.get("response") or {}).get("id")
                     playing_response = not speaking and not suppress_next_response
                     suppress_next_response = False
                 elif kind == "response.output_text.delta" and santa_voice and playing_response:
                     if event.get("response_id", accepted_id) == accepted_id:
+                        if first_text is None:
+                            first_text = time.monotonic()
+                            if trace and turn_started is not None:
+                                trace(guest_turns, "first_text", first_text - turn_started)
                         reply_text.append(event["delta"])
                 elif kind == "response.output_audio.delta" and playing_response:
                     if not accepted_id or event.get("response_id", accepted_id) == accepted_id:
@@ -263,17 +281,49 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                         last_activity = time.monotonic()
                         status("Говорит…")
                 elif kind == "response.done":
-                    if (event.get("response") or {}).get("id", accepted_id) == accepted_id:
+                    response = event.get("response") or {}
+                    if response.get("id", accepted_id) == accepted_id:
                         if santa_voice and playing_response and (text := "".join(reply_text).strip()):
                             text_ready = time.monotonic()
+                            began_turn = turn_started or text_ready
+                            text_elapsed = text_ready - began_turn
                             if metrics:
-                                metrics({"stage": "voice", "text": text_ready - (turn_started or text_ready)})
+                                metrics({"stage": "voice", "turn": guest_turns, "text": text_elapsed})
+                            if trace:
+                                trace(guest_turns, "full_text", text_elapsed)
                             farewell_played = guest_turns >= 3
-                            synth_cancel = Event()
-                            synthesis = asyncio.create_task(render_reply(text, synth_cancel))
+                            marker = reply_key(text) if recordings else None
+                            if marker:
+                                if farewell_played:
+                                    marker = "goodbye"
+                                elif marker == last_recording:
+                                    marker = "effort" if marker == "joy" else "joy"
+                                farewell_played |= marker == "goodbye"
+                                last_recording = marker
+                                if metrics:
+                                    metrics({"stage": "audio", "turn": guest_turns, "voice": 0,
+                                             "total": text_elapsed, "source": "recording"})
+                                if trace:
+                                    trace(guest_turns, "server_recording_pcm", text_elapsed)
+                                status("Говорит…")
+                                output.write(recordings[marker])
+                            else:
+                                synth_cancel = Event()
+                                synthesis = asyncio.create_task(render_reply(text, synth_cancel, guest_turns, began_turn))
                             awaiting_response = None
+                        elif santa_voice and playing_response and response.get("status") == "completed":
+                            if not empty_retry:
+                                empty_retry = True
+                                await speak(ws, "Ответь на последнюю реплику гостя. Если не расслышал, попроси повторить.")
+                            else:
+                                awaiting_response = None
+                                if recordings:
+                                    output.write(recordings["prompt"])
+                                    status("Говорит…")
+                                else:
+                                    status("Твоя очередь. Говори.")
                         playing_response = False
-                    if (event.get("response") or {}).get("status") == "failed":
+                    if response.get("status") == "failed":
                         raise RuntimeError("Voice response failed")
                 elif kind == "error":
                     if cancel_event is None or (event.get("error") or {}).get("event_id") != cancel_event:
@@ -300,7 +350,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     last_activity = now
                     listen_after = now
                     status("Твоя очередь. Говори.")
-                if synthesis is not None and synthesis.done():
+                if synthesis is not None and synthesis.done() and not synthesis.cancelled():
                     synthesis.result()
                 busy = playing_response or synthesizing() or output.pending()
                 if busy:
@@ -316,6 +366,11 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                         return
                     continue
                 if now - started >= 145 or (prompted and not speaking and now - last_activity >= 18):
+                    if recordings:
+                        stop_local_voice()
+                        output.write(recordings["goodbye"])
+                        status("Говорит…")
+                        return
                     awaiting_response = now
                     goodbye_due = now + (20 if santa_voice else 5)
                     await speak(ws, "Попрощайся одним коротким тёплым пожеланием, без вопроса.")
@@ -324,10 +379,14 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                 elif speaking or playing_response or synthesizing() or output.pending():
                     last_activity = now
                 elif not prompted and now - last_activity >= 12:
-                    await speak(ws, "Мягко пригласи гостя продолжить словами: «Я слушаю тебя, дружок».")
+                    if recordings:
+                        output.write(recordings["prompt"])
+                        status("Говорит…")
+                    else:
+                        await speak(ws, "Мягко пригласи гостя продолжить словами: «Я слушаю тебя, дружок».")
+                        awaiting_response = now
                     prompted = True
                     last_activity = now
-                    awaiting_response = now
 
         tasks = [asyncio.create_task(fn()) for fn in (uplink, downlink, timing)]
         try:

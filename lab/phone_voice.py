@@ -3,6 +3,7 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import sys
+import time
 import wave
 from threading import Lock
 
@@ -17,7 +18,9 @@ class SantaVoice:
         sys.path.insert(0, str(root / "moss-runtime"))
         from ort_cpu_runtime import OrtCpuRuntime
 
-        self.runtime = OrtCpuRuntime(root / "models", thread_count=3, max_new_frames=170)
+        provider = os.environ.get("SANTA_TTS_PROVIDER", "cpu")
+        self.runtime = OrtCpuRuntime(root / "models", thread_count=3, max_new_frames=170,
+                                     execution_provider=provider)
         self.tokenizer = spm.SentencePieceProcessor(
             model_file=str(root / "models" / "MOSS-TTS-Nano-100M-ONNX" / "tokenizer.model")
         )
@@ -41,13 +44,17 @@ class SantaVoice:
         positions = np.arange(round(len(data) * target_rate / source_rate)) * source_rate / target_rate
         return np.interp(positions, np.arange(len(data)), data)
 
-    def render(self, text, cancelled, emit=None):
+    def render(self, text, cancelled, emit=None, measure=None):
         class VoiceCancelled(Exception):
             pass
 
         def check_cancelled(*args):
             if cancelled.is_set():
                 raise VoiceCancelled
+
+        def mark(stage, start):
+            if measure:
+                measure(stage, time.monotonic() - start)
 
         def convert(audio, ending=False):
             if not len(audio) or not np.isfinite(audio).all():
@@ -63,11 +70,23 @@ class SantaVoice:
             return np.rint(np.clip(clip, -.88, .88) * 32767).astype("<i2").tobytes()
 
         try:
+            requested = time.monotonic()
             with self.lock:
+                mark("tts_lock", requested)
                 check_cancelled()
+                began = time.monotonic()
                 request = self.runtime.build_voice_clone_request_rows(self.reference, self.tokenizer.encode(text))
+                first_frame = True
+
+                def track_frame(*args):
+                    nonlocal first_frame
+                    check_cancelled()
+                    if first_frame:
+                        first_frame = False
+                        mark("tts_first_frame", began)
+
                 if emit is None:
-                    frames = self.runtime.generate_audio_frames(request, on_frame=check_cancelled)
+                    frames = self.runtime.generate_audio_frames(request, on_frame=track_frame)
                     if not frames:
                         raise RuntimeError("Empty Santa audio")
                     channels, count = self.runtime.decode_full_audio(frames)
@@ -101,7 +120,7 @@ class SantaVoice:
                         holding = False
 
                 def on_frame(_frames, _step, frame):
-                    check_cancelled()
+                    track_frame()
                     pending.append(list(frame))
                     if len(pending) >= 8:
                         decode_batch()

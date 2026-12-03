@@ -8,13 +8,25 @@ function showTiming(session) {
   const seconds = value => value == null ? '—' : value.toFixed(1).replace('.', ',') + ' с';
   const elapsed = (performance.now() - values.since) / 1000;
   timing.textContent = 'Текст ' + seconds(values.stage === 'text' ? elapsed : values.text)
-    + ' · Голос ' + seconds(values.stage === 'voice' ? elapsed : values.voice)
-    + ' · До звука ' + seconds(values.stage === 'audio' ? values.total : null);
+    + ' · Голос ' + (values.source === 'recording' ? 'готовая реплика' : seconds(values.stage === 'voice' ? elapsed : values.voice))
+    + (values.browserTotal == null ? ' · До звука на сервере ' : ' · До звука ≈ ')
+    + seconds(values.browserTotal ?? (values.stage === 'audio' ? values.total : null));
 }
 function updateTiming(session, message) {
   if (message.stage === 'text') session.timings = {};
   session.timings = {...session.timings,...message,since:performance.now()};
+  if (message.stage === 'audio') {
+    session.firstReplyPacket = true;
+    session.replyPacket = false;
+  }
   showTiming(session);
+}
+
+function reportTiming(session, stage, ms) {
+  const ws = session.ws;
+  if (session.timings?.turn && ws?.readyState === WebSocket.OPEN && ms >= 0 && ms <= 120000) {
+    ws.send(JSON.stringify({turn: session.timings.turn, stage, ms: Math.round(ms)}));
+  }
 }
 
 let call;
@@ -71,9 +83,12 @@ function stopAudio(session) {
   }
   session.sources.clear();
   session.next=now+.025;
+  session.firstReplyPacket=false;
+  session.replyPacket=false;
 }
 
 function play(session, buffer) {
+  const received = performance.now();
   if (!session.received) {
     session.received = true;
     clearInterval(session.timer);
@@ -88,8 +103,24 @@ function play(session, buffer) {
   source.connect(gain).connect(session.master);
   session.sources.set(source,gain);
   source.onended=()=>session.sources.delete(source);
-  const start=Math.max(ctx.currentTime+.035,session.next||0);
+  const now=ctx.currentTime;
+  const start=Math.max(now+.035,session.next||0);
   source.start(start);
+  if (session.firstReplyPacket) {
+    const scheduled = performance.now() + (start-now)*1000;
+    reportTiming(session,'pcm_to_schedule',scheduled-received);
+    if (session.lastSpeech != null && received-session.lastSpeech < 30000) {
+      const estimate = scheduled-session.lastSpeech;
+      reportTiming(session,'estimated_end_to_schedule',estimate);
+      session.timings.browserTotal=estimate/1000;
+      showTiming(session);
+    }
+    session.lastSpeech=null;
+    session.firstReplyPacket=false;
+    session.replyPacket=true;
+  } else if (session.replyPacket && session.next && start-session.next > .04) {
+    reportTiming(session,'playback_gap',(start-session.next)*1000);
+  }
   session.next=start+audio.duration;
 }
 
@@ -134,7 +165,16 @@ dial.onclick=async()=>{
     audio.createMediaStreamSource(stream).connect(sender).connect(mute).connect(audio.destination);
     const ws=new WebSocket('wss://'+location.host+'/phone/live');
     session.ws=ws; ws.binaryType='arraybuffer';
-    sender.port.onmessage=event=>{if(ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<16000)ws.send(event.data);};
+    sender.port.onmessage=event=>{
+      if(ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>=16000)return;
+      if(session.lastState==='Твоя очередь. Говори.'||session.lastState==='Слышу твой голос…'){
+        const samples=new Int16Array(event.data);
+        let energy=0;
+        for(const sample of samples)energy+=sample*sample;
+        if(energy/samples.length>300*300)session.lastSpeech=performance.now();
+      }
+      ws.send(event.data);
+    };
     session.lastState='Дозваниваемся…';
     show(session.lastState);
     ring(session); session.timer=setInterval(()=>ring(session),1800);
@@ -159,6 +199,11 @@ dial.onclick=async()=>{
   }
 };
 interrupt.onclick=()=>{
-  if(call?.ws?.readyState===WebSocket.OPEN){stopAudio(call);call.ws.send('interrupt');}
+  if(call?.ws?.readyState===WebSocket.OPEN){
+    const clicked=performance.now();
+    stopAudio(call);
+    reportTiming(call,'manual_cut',performance.now()-clicked+18);
+    call.ws.send('interrupt');
+  }
 };
 hangup.onclick=()=>{if(call)close(call,'Звонок завершён');};
