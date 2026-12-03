@@ -147,9 +147,9 @@ async def live(ws: WebSocket):
         async def run():
             await ws.send_json({"state": "Дозваниваемся…"})
             await asyncio.sleep(2.4)
-            await conversation(output, stop, state, OPENERS[0], None, interrupt=interrupt,
+            await conversation(output, stop, state, OPENERS[0], None, interrupt=interrupt, open_mic=True,
                                santa_voice=app.state.voice, input_source=microphone, metrics=metrics,
-                               recordings=app.state.recordings, silence_ms=int(os.environ.get("SANTA_VAD_MS", "950")),
+                               recordings=app.state.recordings, silence_ms=int(os.environ.get("SANTA_VAD_MS", "1150")),
                                trace=trace, story_seconds=story_seconds)
             while output.pending():
                 await asyncio.sleep(.05)

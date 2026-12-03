@@ -22,6 +22,7 @@ from . import phone_story
 RATE = 44100
 BLOCK = RATE // 50
 MODEL = "speech-realtime-max-tts-live/latest"
+WEB_TEXT_MODEL = "speech-realtime-deepseek-v4-flash"
 FOLDER = "b1g3g5kba21l4rrfoiue"
 ENDPOINT = "wss://ai.api.cloud.yandex.net/v1/realtime/openai"
 PROMPT = (
@@ -117,7 +118,7 @@ def connection_tone():
 async def setup(ws, text_only=False, scripted=False, silence_ms=950, story=False):
     await send(ws, {"type": "session.update", "session": {
         "type": "realtime", "output_modalities": ["text" if text_only else "audio"],
-        "instructions": (phone_story.instructions() if story else PROMPT) + (" " + ROUTING if scripted else ""),
+        "instructions": phone_story.instructions() if story else PROMPT + (" " + ROUTING if scripted else ""),
         "audio": {
             "input": {"format": {"type": "audio/pcm", "rate": RATE}, "languages": ["ru-RU"],
                       "turn_detection": {"type": "server_vad", "threshold": .45, "silence_duration_ms": silence_ms}},
@@ -147,7 +148,8 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
     key = env("YANDEX_API_KEY")
     if not key:
         raise RuntimeError("API key unavailable")
-    url = ENDPOINT + "?" + urlencode({"model": f"gpt://{env('SANTA_FOLDER_ID') or FOLDER}/{MODEL}"})
+    model = WEB_TEXT_MODEL if story_seconds is not None else MODEL
+    url = ENDPOINT + "?" + urlencode({"model": f"gpt://{env('SANTA_FOLDER_ID') or FOLDER}/{model}"})
     loop = asyncio.get_running_loop()
     mic_queue = input_source if input_source is not None else asyncio.Queue(maxsize=12)
 
@@ -289,6 +291,9 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     playing_response = False
                     speaking = True
                     prompted = False
+                    if story:
+                        suppress_next_response = False
+                        farewell_played = False
                     status("Слышу твой голос…")
                 elif kind == "input_audio_buffer.speech_stopped":
                     speaking = False
@@ -338,7 +343,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                                     text = phone_story.GOODBYE
                             else:
                                 farewell_played = guest_turns >= 3
-                            marker = reply_key(text) if recordings else None
+                            marker = reply_key(text) if recordings and not story else None
                             if recordings and story and text == phone_story.GOODBYE:
                                 marker = "goodbye"
                             if marker:
@@ -404,7 +409,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                 if busy:
                     listen_after = now + .25
                 busy = busy or (not open_mic and now < listen_after)
-                if farewell_played and not busy and awaiting_response is None:
+                if farewell_played and not speaking and not busy and awaiting_response is None:
                     return
                 if was_busy and not busy and not speaking and awaiting_response is None:
                     status("Твоя очередь. Говори.")
@@ -416,7 +421,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                 if story and closing_turn is None and now - started >= story_seconds - 40:
                     closing_turn = guest_turns
                     await send(ws, {"type": "session.update", "session": {"type": "realtime",
-                                  "instructions": phone_story.instructions(closing=True) + (" " + ROUTING if recordings else "")}})
+                                  "instructions": phone_story.instructions(closing=True)}})
                 if now - started >= (story_seconds or 145) or (prompted and not speaking and now - last_activity >= 18):
                     if recordings:
                         stop_local_voice()
