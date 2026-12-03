@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import json
@@ -7,7 +8,8 @@ from datetime import datetime
 from ipaddress import ip_address
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+import websockets
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -70,12 +72,12 @@ async def response_headers(request, call_next):
     return response
 
 @app.get("/invite/{code}")
-def redeem_invite(code: str, request: Request, trial: int = 0):
+def redeem_invite(code: str, request: Request, trial: int = 0, phone: bool = False):
     invite = os.environ.get("SANTA_REVIEW_INVITE", "")
     with db() as connection:
         if not (invite and secrets.compare_digest(code.encode(), invite.encode())) and not invitation(connection, code):
             raise HTTPException(404)
-    response = RedirectResponse(f"/?trial={trial}" if trial in (1, 2, 3) else "/", status_code=303)
+    response = RedirectResponse("/phone" if phone else f"/?trial={trial}" if trial in (1, 2, 3) else "/", status_code=303)
     response.set_cookie("santa_review", code, httponly=True,
                         secure=bool(os.environ.get("SANTA_DEPLOYED")) or request.url.scheme == "https", samesite="lax",
                         max_age=2592000)
@@ -85,6 +87,63 @@ def redeem_invite(code: str, request: Request, trial: int = 0):
 def index(request: Request):
     authorize(request)
     return FileResponse(WEB / "index.html")
+
+@app.get("/phone")
+def phone(request: Request):
+    authorize(request)
+    return FileResponse(WEB / "phone.html")
+
+@app.websocket("/phone/live")
+async def phone_proxy(ws: WebSocket):
+    if ws.headers.get("origin") != f"https://{ws.headers.get('host')}":
+        await ws.close(code=1008)
+        return
+    try:
+        authorize(ws)
+    except HTTPException:
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    tasks = []
+    try:
+        async with websockets.connect("ws://127.0.0.1:18766/live", open_timeout=4, max_size=2**21) as backend:
+            async def to_backend():
+                while True:
+                    message = await ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        return
+                    payload = message.get("bytes")
+                    if payload is None:
+                        payload = message.get("text")
+                    if payload is not None:
+                        await backend.send(payload)
+
+            async def to_browser():
+                async for message in backend:
+                    if isinstance(message, str):
+                        await ws.send_text(message)
+                    else:
+                        await ws.send_bytes(message)
+
+            tasks = [asyncio.create_task(fn()) for fn in (to_backend, to_browser)]
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+    except WebSocketDisconnect:
+        pass
+    except (OSError, TimeoutError, websockets.WebSocketException):
+        try:
+            await ws.send_json({"state": "Сейчас линия недоступна. Попробуйте позже."})
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await ws.close()
+        except (RuntimeError, WebSocketDisconnect):
+            pass
 
 @app.get("/admin")
 def admin_page(request: Request):

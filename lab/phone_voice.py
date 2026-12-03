@@ -65,6 +65,16 @@ class SantaVoice:
         if not len(audio) or not np.isfinite(audio).all():
             raise RuntimeError("Invalid Santa audio")
         clip = self.resample(audio, 48000, 44100)
+        # Slow and lower the last syllables gradually while keeping questions rising.
+        if not text.rstrip().endswith("?"):
+            tail_size = min(44100 * 3 // 5, len(clip) // 4)
+            if tail_size:
+                tail = clip[-tail_size:]
+                progress = np.linspace(0, 1, round(tail_size * 1.09))
+                positions = (tail_size - 1) * (progress + .09 * progress * (1 - progress))
+                ending = np.interp(positions, np.arange(tail_size), tail)
+                ending *= 1 - .13 * progress
+                clip = np.concatenate((clip[:-tail_size], ending))
         clip *= .88 / max(.88, np.max(np.abs(clip)))
         return np.rint(clip * 32767).astype("<i2").tobytes()
 

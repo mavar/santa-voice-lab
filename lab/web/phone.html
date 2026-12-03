@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#172e39">
+<title>Звонок Деду Морозу</title>
+<link rel="stylesheet" href="/assets/phone.css">
+<script type="module" src="/assets/phone.js"></script>
+</head>
+<body>
+<main class="booth">
+  <div class="snow" aria-hidden="true">✦　·　✧　·　✦</div>
+  <div class="canopy" aria-hidden="true"></div>
+  <section class="frame" aria-label="Телефонная будка">
+    <h1>Звонок<br>Деду Морозу</h1>
+    <div class="window" aria-hidden="true">
+      <span class="star">✦</span>
+      <span class="handset">☎</span>
+      <span class="star">✧</span>
+    </div>
+    <p id="state" class="state" role="status">Линия свободна</p>
+    <div class="actions">
+      <button id="dial" type="button">Позвонить</button>
+      <button id="interrupt" type="button" hidden>Перебить</button>
+      <button id="hangup" type="button" hidden>Положить трубку</button>
+    </div>
+    <p class="hint">Наденьте наушники и разрешите доступ к микрофону.</p>
+  </section>
+</main>
+</body>
+</html>

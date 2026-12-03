@@ -1,0 +1,22 @@
+:root{color-scheme:dark;--sky:#172e39;--fir:#193b35;--pine:#285347;--ink:#172e39;--cream:#fff2cf;--gold:#ffcf80;--red:#a6352d}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 15%,#315869,var(--sky) 62%);color:var(--cream);font:16px/1.45 "Trebuchet MS",sans-serif}
+.booth{width:min(440px,100%);padding:18px 22px 26px}
+.snow{text-align:center;color:var(--gold);letter-spacing:.3em;margin-bottom:12px}
+.canopy{margin:0 -8px;height:24px;border:3px solid var(--ink);border-radius:26px 26px 6px 6px;background:var(--cream);box-shadow:0 6px 0 #12272c}
+.frame{padding:20px clamp(15px,5vw,30px) 25px;border:3px solid var(--ink);border-top:0;border-radius:4px 4px 20px 20px;background:var(--fir);text-align:center;box-shadow:inset 0 0 0 6px var(--pine),0 12px 0 #10232b}
+h1{font:800 clamp(34px,10vw,52px)/.96 Georgia,serif;letter-spacing:-.045em;margin:4px 0 18px;text-shadow:0 3px var(--ink)}
+.window{height:115px;display:flex;align-items:center;justify-content:space-evenly;border:3px solid var(--ink);border-radius:48% 48% 12px 12px / 18% 18% 12px 12px;background:#d9e3d2;color:var(--red);box-shadow:inset 0 -7px #b4c6b6}
+.handset{font-size:clamp(55px,18vw,82px);font-family:Georgia,serif;line-height:1;text-shadow:2px 3px #8f382e}
+.star{font-size:24px;color:#365e63}
+.state{min-height:3em;display:grid;place-items:center;margin:10px 0;font-weight:bold}
+.actions{display:grid;gap:8px}
+button{color:var(--cream);background:var(--red);border:2px solid var(--ink);border-radius:13px;font:inherit;font-weight:bold;min-height:48px;box-shadow:0 4px var(--ink);cursor:pointer;touch-action:manipulation}
+button:hover{background:#bd473c}
+button:active{transform:translateY(3px);box-shadow:0 1px var(--ink)}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+#interrupt{background:var(--pine)}
+#dial{font-size:1.2rem}
+.hint{font-size:.84rem;margin:14px 0 0;color:#e5e2c6}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:no-preference){.dialling .handset{animation:ring .38s alternate infinite}@keyframes ring{to{transform:rotate(-9deg)}}}
