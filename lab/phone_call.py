@@ -144,7 +144,7 @@ async def speak(ws, instruction):
 
 async def conversation(output, stopped, status, opener, input_device, interrupt=None, open_mic=False,
                        santa_voice=None, input_source=None, metrics=None, recordings=None,
-                       silence_ms=950, trace=None, story_seconds=None):
+                       silence_ms=950, trace=None, story_seconds=None, reactions=None):
     key = env("YANDEX_API_KEY")
     if not key:
         raise RuntimeError("API key unavailable")
@@ -197,8 +197,11 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
         cue_index = 0
         cue_listen_until = 0
         audible_turn = None
-        cues = [recordings[key] for key in reversed(phone_story.CUES)
+        cues = list(reactions) if reactions is not None else [recordings[key] for key in reversed(phone_story.CUES)
                 if recordings and len(recordings[key]) <= RATE * 2 * 2.6]
+        if reactions is not None:
+            random.shuffle(cues)
+        cue_delay = .85 if reactions is not None else 1.3
         synthesis = None
         synth_cancel = None
         greeting_text = ("Ну, здравствуй, дружок! Вот это встреча. С наступающим Новым годом! "
@@ -380,7 +383,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
                     status("Твоя очередь. Говори.")
                 if synthesis is not None and synthesis.done() and not synthesis.cancelled():
                     synthesis.result()
-                if (story and cues and turn_started is not None and now - turn_started >= 1.3
+                if (story and cues and turn_started is not None and now - turn_started >= cue_delay
                         and not speaking and not farewell_played and not output.pending()
                         and last_cue_turn != guest_turns and audible_turn != guest_turns
                         and (awaiting_response is not None or synthesizing())):
@@ -465,7 +468,7 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
 
 async def call(stopped, status, fallback, input_device=None, output_device=None, opener=None,
                offline=False, interrupt=None, open_mic=False, santa_voice=None, recordings=None,
-               story_seconds=None, metrics=None):
+               story_seconds=None, metrics=None, reactions=None):
     output = AudioOutput()
     stream = sd.RawOutputStream(samplerate=RATE, blocksize=BLOCK, device=output_device, channels=1,
                                 dtype="int16", callback=output.callback, latency="low")
@@ -493,7 +496,7 @@ async def call(stopped, status, fallback, input_device=None, output_device=None,
                 await conversation(output, stopped, status, opener or random.choice(OPENERS),
                                    input_device, interrupt, open_mic, santa_voice,
                                    recordings=recordings, story_seconds=story_seconds,
-                                   silence_ms=1150 if story_seconds else 950, metrics=metrics)
+                                   silence_ms=1150 if story_seconds else 950, metrics=metrics, reactions=reactions)
                 while output.pending():
                     await asyncio.sleep(.04)
                 return

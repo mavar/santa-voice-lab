@@ -14,6 +14,7 @@ from .catalog import DATA
 from .phone_call import RATE, OPENERS, call
 from .phone_voice import load_santa_voice
 from .phone_web import load_recordings
+from .phone_reactions import load_reactions
 
 
 def reserve_audio():
@@ -117,7 +118,8 @@ class Pilot:
                              reserve_audio(), input_device, output_device, opener=opener,
                              offline=offline, interrupt=self.interrupt, open_mic=open_mic, santa_voice=voice,
                              recordings=load_recordings() if voice else None, story_seconds=story_seconds,
-                             metrics=lambda event: self.queue.put(("timing", event))))
+                             metrics=lambda event: self.queue.put(("timing", event)),
+                             reactions=load_reactions(DATA / "phone-reactions-checked") if voice else None))
         except (OSError, ValueError, RuntimeError, ImportError, sd.PortAudioError) as error:
             logging.warning("Audio pilot failure: %s", type(error).__name__)
             self.queue.put(("done", "Не удалось запустить звук или голос №082. Проверь устройства и файлы голоса."))

@@ -44,7 +44,7 @@ class SantaVoice:
         positions = np.arange(round(len(data) * target_rate / source_rate)) * source_rate / target_rate
         return np.interp(positions, np.arange(len(data)), data)
 
-    def render(self, text, cancelled, emit=None, measure=None):
+    def render(self, text, cancelled, emit=None, measure=None, *, shape_ending=True):
         class VoiceCancelled(Exception):
             pass
 
@@ -91,7 +91,7 @@ class SantaVoice:
                         raise RuntimeError("Empty Santa audio")
                     channels, count = self.runtime.decode_full_audio(frames)
                     check_cancelled()
-                    return convert(np.mean(np.stack(channels), axis=0)[:count], ending=True)
+                    return convert(np.mean(np.stack(channels), axis=0)[:count], ending=shape_ending)
 
                 decoder = self.runtime.codec_streaming_session
                 decoder.reset()
@@ -111,12 +111,11 @@ class SantaVoice:
                     channels, count = decoded
                     if count:
                         retained = np.concatenate((retained, channels[0, :, :count].mean(axis=0)))
-                    # Keep a lead to avoid audio gaps and retain the closing syllables for the final contour.
-                    minimum = 48000 * (2 if holding else .64)
+                    # Preserve a playback lead without withholding the former contour tail.
+                    minimum = 48000 * (1.6 if holding else .64)
                     if len(retained) >= minimum:
-                        hold = 48000 * 3 // 5
-                        emit(convert(retained[:-hold]))
-                        retained = retained[-hold:]
+                        emit(convert(retained))
+                        retained = np.empty(0, dtype=np.float32)
                         holding = False
 
                 def on_frame(_frames, _step, frame):
