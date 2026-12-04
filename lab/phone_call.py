@@ -463,7 +463,9 @@ async def conversation(output, stopped, status, opener, input_device, interrupt=
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def call(stopped, status, fallback, input_device=None, output_device=None, opener=None, offline=False, interrupt=None, open_mic=False, santa_voice=None):
+async def call(stopped, status, fallback, input_device=None, output_device=None, opener=None,
+               offline=False, interrupt=None, open_mic=False, santa_voice=None, recordings=None,
+               story_seconds=None, metrics=None):
     output = AudioOutput()
     stream = sd.RawOutputStream(samplerate=RATE, blocksize=BLOCK, device=output_device, channels=1,
                                 dtype="int16", callback=output.callback, latency="low")
@@ -488,7 +490,12 @@ async def call(stopped, status, fallback, input_device=None, output_device=None,
     async def run():
         if not offline:
             try:
-                await conversation(output, stopped, status, opener or random.choice(OPENERS), input_device, interrupt, open_mic, santa_voice)
+                await conversation(output, stopped, status, opener or random.choice(OPENERS),
+                                   input_device, interrupt, open_mic, santa_voice,
+                                   recordings=recordings, story_seconds=story_seconds,
+                                   silence_ms=1150 if story_seconds else 950, metrics=metrics)
+                while output.pending():
+                    await asyncio.sleep(.04)
                 return
             except (OSError, ValueError, RuntimeError, WebSocketException, sd.PortAudioError) as error:
                 LOG.warning("Voice session failure: %s", type(error).__name__)

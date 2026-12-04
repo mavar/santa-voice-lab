@@ -13,6 +13,7 @@ import sounddevice as sd
 from .catalog import DATA
 from .phone_call import RATE, OPENERS, call
 from .phone_voice import load_santa_voice
+from .phone_web import load_recordings
 
 
 def reserve_audio():
@@ -36,6 +37,8 @@ class Pilot:
         self.opener_number = 0
         self.state = tk.StringVar(value="Готов к звонку")
         self.offline = tk.BooleanVar(value=False)
+        self.minutes = tk.StringVar(value="5")
+        self.timing = tk.StringVar()
 
         window.title("Звонок Деду Морозу")
         window.minsize(460, 430)
@@ -47,6 +50,9 @@ class Pilot:
         ttk.Label(frame, textvariable=self.state, font=("Segoe UI", 14)).pack(anchor="w", pady=(0, 10))
         self.input_picker, self.input_devices = self.device_picker(frame, "Микрофон", "input")
         self.output_picker, self.output_devices = self.device_picker(frame, "Куда выводить звук", "output")
+        ttk.Label(frame, text="Длительность, минуты").pack(anchor="w")
+        self.duration = ttk.Combobox(frame, values=("5", "10"), textvariable=self.minutes, state="readonly")
+        self.duration.pack(fill="x", pady=(2, 8))
         self.start = ttk.Button(frame, text="Снять трубку", command=self.start_call)
         self.start.pack(fill="x", pady=3)
         self.stop = ttk.Button(frame, text="Положить трубку", command=self.end_call, state="disabled")
@@ -58,6 +64,7 @@ class Pilot:
         self.overlap.pack(anchor="w", pady=(8, 0))
         self.reserve = ttk.Checkbutton(frame, text="Проверить режим без интернета", variable=self.offline)
         self.reserve.pack(anchor="w", pady=(8, 0))
+        ttk.Label(frame, textvariable=self.timing, wraplength=410).pack(anchor="w", pady=(8, 0))
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.after(50, self.poll)
 
@@ -83,6 +90,7 @@ class Pilot:
         opener = OPENERS[self.opener_number % len(OPENERS)]
         self.opener_number += 1
         self.state.set("Соединяемся…")
+        self.timing.set("")
         self.start.configure(state="disabled")
         self.reserve.configure(state="disabled")
         self.stop.configure(state="normal")
@@ -90,12 +98,13 @@ class Pilot:
         self.interrupt_button.configure(state="normal")
         input_device = self.input_devices[self.input_picker.current()][0]
         output_device = self.output_devices[self.output_picker.current()][0]
-        for picker in (self.input_picker, self.output_picker):
+        for picker in (self.input_picker, self.output_picker, self.duration):
             picker.configure(state="disabled")
         Thread(target=self.worker, args=(self.stopped, opener, self.offline.get(),
-                                         input_device, output_device, self.open_mic.get()), daemon=True).start()
+                                         input_device, output_device, self.open_mic.get(),
+                                         int(self.minutes.get()) * 60), daemon=True).start()
 
-    def worker(self, stopped, opener, offline, input_device, output_device, open_mic):
+    def worker(self, stopped, opener, offline, input_device, output_device, open_mic, story_seconds):
         try:
             voice = None
             if not offline:
@@ -106,7 +115,9 @@ class Pilot:
                 return
             asyncio.run(call(stopped, lambda text: self.queue.put(("status", text)),
                              reserve_audio(), input_device, output_device, opener=opener,
-                             offline=offline, interrupt=self.interrupt, open_mic=open_mic, santa_voice=voice))
+                             offline=offline, interrupt=self.interrupt, open_mic=open_mic, santa_voice=voice,
+                             recordings=load_recordings() if voice else None, story_seconds=story_seconds,
+                             metrics=lambda event: self.queue.put(("timing", event))))
         except (OSError, ValueError, RuntimeError, ImportError, sd.PortAudioError) as error:
             logging.warning("Audio pilot failure: %s", type(error).__name__)
             self.queue.put(("done", "Не удалось запустить звук или голос №082. Проверь устройства и файлы голоса."))
@@ -140,9 +151,14 @@ class Pilot:
                     self.stop.configure(state="disabled")
                     self.overlap.configure(state="normal")
                     self.interrupt_button.configure(state="disabled")
-                    for picker in (self.input_picker, self.output_picker):
+                    for picker in (self.input_picker, self.output_picker, self.duration):
                         picker.configure(state="readonly")
                     self.state.set(text)
+                elif kind == "timing" and self.stopped and not self.stopped.is_set():
+                    if text["stage"] == "text":
+                        self.timing.set("Готовится ответ…")
+                    elif text["stage"] == "audio":
+                        self.timing.set(f"До начала ответа: {text['total']:.1f} с".replace(".", ","))
                 elif self.stopped and not self.stopped.is_set():
                     self.state.set(text)
         except Empty:
