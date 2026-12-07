@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const [site, silentFixture] = process.argv.slice(2);
 if (!site || !silentFixture) throw Error("Usage: node deploy/Smoke-Story-Ru.cjs <site/v2> <silent.wav>");
 
-async function verifyCall(browser, introduction, interest, question, answerPattern) {
+async function verifyCall(browser, introduction, interest, choice, choicePattern, question, answerPattern) {
   const page = await browser.newPage({ permissions: ["microphone"], viewport: { width: 375, height: 812 } });
   try {
     await page.route(site + "/session", async route => {
@@ -12,7 +12,7 @@ async function verifyCall(browser, introduction, interest, question, answerPatte
       const session = await response.json();
       assert.equal(response.status(), 200, session.error);
       // Shorten the timer only for this test browser, without editing the shared settings.
-      await route.fulfill({ response, json: { ...session, call_seconds: 24, farewell_grace_seconds: 5 } });
+      await route.fulfill({ response, json: { ...session, call_seconds: 36, farewell_grace_seconds: 5 } });
     });
     await page.addInitScript(() => {
       window.santaAudio = { pickups: [], tones: [], audible: 0 };
@@ -78,12 +78,21 @@ async function verifyCall(browser, introduction, interest, question, answerPatte
     }
 
     await quietAfter(0);
+    const greeting = (await lines.allTextContents())[0];
+    assert.match(greeting, /Алло.*добрый день.*Это Дед Мороз.*С кем разговариваю/i);
     const introAt = await page.evaluate(() => performance.now());
     await send(introduction);
     await quietAfter(introAt);
     const story = (await lines.allTextContents()).at(-1);
     assert(story.startsWith("Дед Мороз") && interest.test(story), story);
-    assert(!story.includes("?"), "The first story should give the caller space to react: " + story);
+    assert(/[?]|(?:давай|выбирай|помоги|угадай|скажи|попробуй)/i.test(story),
+      "Invite the caller to take part in the story: " + story);
+
+    const choiceAt = await page.evaluate(() => performance.now());
+    await send(choice);
+    await quietAfter(choiceAt);
+    const continuation = (await lines.allTextContents()).at(-1);
+    assert(continuation.startsWith("Дед Мороз") && choicePattern.test(continuation), continuation);
 
     const questionAt = await page.evaluate(() => performance.now());
     await send(question);
@@ -91,14 +100,17 @@ async function verifyCall(browser, introduction, interest, question, answerPatte
     const reply = (await lines.allTextContents()).at(-1);
     assert(reply.startsWith("Дед Мороз") && answerPattern.test(reply), reply);
 
-    await page.waitForFunction(() => {
-      const ghost = Array.from(document.querySelectorAll('section[aria-label="Расшифровка"] p'));
-      return ghost.at(-1)?.textContent?.startsWith("Дед Мороз") && /\?[»”"]?$/.test(ghost.at(-1).textContent.trim());
-    }, null, { timeout: 48000 });
-    const invite = (await lines.allTextContents()).at(-1);
-    assert(await page.getByRole("button", { name: "Положить трубку", exact: true }).isVisible());
+    await page.waitForFunction(previous => {
+      const turns = [...document.querySelectorAll('section[aria-label="Расшифровка"] p')];
+      const last = turns.at(-1)?.textContent;
+      return last !== previous && last?.startsWith("Дед Мороз")
+        && /пора|на прощани|прощаться|махн|прощай/i.test(last);
+    }, reply, { timeout: 50000 });
     const beforeBye = await page.evaluate(() => window.santaAudio.audible);
     await quietAfter(beforeBye - 1);
+    const invite = (await lines.allTextContents()).at(-1);
+    assert(!invite.includes("?"), "Say farewell with a statement: " + invite);
+    assert(await page.getByRole("button", { name: "Положить трубку", exact: true }).isVisible());
     const goodbyeAt = await page.evaluate(() => performance.now());
     await send("До свидания, дедушка!");
     await dial.waitFor({ timeout: 46000 });
@@ -115,7 +127,7 @@ async function verifyCall(browser, introduction, interest, question, answerPatte
     for (let index = 1; index < endTones.length; index++) {
       assert(Math.abs(endTones[index] - endTones[index - 1] - .27) < .02);
     }
-    console.log(JSON.stringify({ story, reply, invite, closing,
+    console.log(JSON.stringify({ greeting, story, continuation, reply, invite, closing,
       quietBeforeHangup: Math.round(feedback.pickups[1] - feedback.audible) }));
     return { invite, closing };
   } finally {
@@ -130,9 +142,9 @@ async function verifyCall(browser, introduction, interest, question, answerPatte
   ] });
   try {
     const first = await verifyCall(browser, "Я Саша, мне девять лет, я в третьем классе и очень люблю играть на гитаре.",
-      /гитар|струн|мелоди|музык/i, "А сколько струн у обычной гитары?", /шесть|шести|\b6\b/i);
+      /гитар|струн|мелоди|музык/i, "Я выбираю бубенцы. Пусть у зверят будет свой оркестр!", /бубенц|оркестр|звен|зазвон/i, "А сколько струн у обычной гитары?", /шесть|шести|\b6\b/i);
     const second = await verifyCall(browser, "Меня зовут Маша, мне восемь лет и я люблю рисовать лошадей.",
-      /рисова|рисунк|карандаш|кисточ|лошад|кон[ьи]/i, "А где ты живёшь, дедушка?", /устюг|север|лес|резиденц/i);
+      /рисова|рисунк|карандаш|кисточ|лошад|кон[ьи]/i, "Давай добавим нарисованной лошадке синюю гриву!", /син[еюя]|грив/i, "А где ты живёшь, дедушка?", /устюг|север|лес|резиденц/i);
     assert.notEqual(first.invite, second.invite);
     assert.notEqual(first.closing, second.closing);
   } finally {

@@ -14,7 +14,8 @@ const firstVoice = { id: "a8b41c9402d1411d832af0e080c8804f", title: "Мудры�
 const previousStartPrompt = "Дед Мороз, веди тёплый новогодний разговор. Узнай, как обращаться к гостю, скажи добрые слова или достоверный факт об имени, спроси о зимнем занятии или мечте. Один вопрос за раз, подарков не обещай. По сигналу [ВРЕМЯ ЗАВЕРШАТЬ] коротко попрощайся по имени, с доброй шуткой и поздравлением.";
 const calmStartPrompt = "Говори спокойно и тепло. Назови гостя по имени при знакомстве, дальше обращайся по имени редко. Перед прощанием полностью ответь на последний вопрос и мягко пригласи созвониться ещё.";
 const previousStoryPrompt = "Говори по-дружески, как дедушка с внуком. Подхватывай деталь из ответа, спроси о мечте и дождись, пока собеседник договорит. В финале сначала ответь, затем тепло попрощайся.";
-const startPrompt = "Говори тепло, как дедушка. Подхвати одну деталь о госте и расскажи короткий забавный случай из своей сказочной жизни. Оставляй место для ответа и иногда говори без вопроса.";
+const previousImprovPrompt = "Говори тепло, как дедушка. Подхвати одну деталь о госте и расскажи короткий забавный случай из своей сказочной жизни. Оставляй место для ответа и иногда говори без вопроса.";
+const startPrompt = "Говори тепло, как дедушка. Подхвати идею собеседника и придумай короткий смешной случай. Дай гостю простой выбор или роль в истории, затем обыграй его ответ.";
 const goodbyeWaitMs = 8000;
 const cueRetryMs = 11500;
 const quietLevel = .016;
@@ -67,7 +68,7 @@ function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem("santa-preferences-v1") ?? "null");
     if (saved && Array.isArray(saved.voices)) {
-      return { ...defaults, ...saved, useDefaultModel: saved.useDefaultModel ?? saved.model === defaults.model, prompt: [previousStartPrompt, calmStartPrompt, previousStoryPrompt].includes(saved.prompt) ? startPrompt : (saved.prompt ?? startPrompt) };
+      return { ...defaults, ...saved, useDefaultModel: saved.useDefaultModel ?? saved.model === defaults.model, prompt: [previousStartPrompt, calmStartPrompt, previousStoryPrompt, previousImprovPrompt].includes(saved.prompt) ? startPrompt : (saved.prompt ?? startPrompt) };
     }
   } catch { /* Start with the published baseline. */ }
   return defaults;
@@ -350,7 +351,7 @@ export default function Santa() {
             call.repliedTo = turn;
             const closing = call.closing;
             if (!closing || turn !== closing.turn || segmentId === closing.previous || !spoken) return;
-            if (closing.stage === "invite" && /\?[»”"]?$/.test(spoken)) {
+            if (closing.stage === "invite") {
               if (call.userTurn > turn) {
                 call.closing = { stage: "final", turn: call.userTurn, sentAt: call.lastActivity,
                   attempts: 0, previous: segmentId };

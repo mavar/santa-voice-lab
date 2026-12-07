@@ -89,7 +89,7 @@ const cfg=Object.fromEntries(fs.readFileSync(accessFile,"utf8").replace(/^\uFEFF
      await input.fill(turn);
      await page.getByRole("button", {name: "Отправить", exact: true}).click();
    }
-   await page.getByRole("region", {name:"Расшифровка"}).getByText(/помашем.*прощание|попрощаемся|скажем.*до свидания/i).last().waitFor({timeout:110000});
+   await page.getByRole("region", {name:"Расшифровка"}).getByText(/мне пора|на прощание|пора.*уход|пора.*идти|прощаться|махн/i).last().waitFor({timeout:110000});
    await input.fill("До свидания, дедушка!");
    await page.getByRole("button", {name:"Отправить", exact:true}).click();
    await clock.waitFor({state:"hidden",timeout:130000});
@@ -140,7 +140,7 @@ const cfg=Object.fromEntries(fs.readFileSync(accessFile,"utf8").replace(/^\uFEFF
  assert.equal(nextOptions.visitor, "");
  await page.getByRole("button", {name:"Настройки", exact:true}).click();
  await page.getByText("Текст разговора", {exact:true}).click();
- await page.getByRole("region", {name:"Расшифровка"}).getByText(/как тебя зовут/i).waitFor();
+ await page.getByRole("region", {name:"Расшифровка"}).getByText(/с кем разговариваю/i).waitFor();
  await page.getByRole("button", {name:"Положить трубку", exact:true}).click();
  console.log("Browser marked for journal only; next call starts with a fresh greeting");
  } finally {await browser.close();}
