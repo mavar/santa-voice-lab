@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Santa · закрытый журнал</title>
+<style>
+body{background:#092822;color:#f7f4e9;font:1rem/1.5 system-ui;margin:2rem auto;padding:0 1rem;max-width:48rem}input,button{padding:.65rem;font:inherit;margin:.25rem}button{cursor:pointer}article{border:1px solid #61776a;padding:1rem;margin:1rem 0;border-radius:12px}a{color:#efc887}label{display:block}
+</style>
+<h1>Закрытый журнал Santa</h1>
+<p>Здесь только разговоры с согласием на сохранение. Записи остаются в журнале 30 дней.</p>
+<label>Пароль администратора <input id="admin" type="password" autocomplete="off"></label>
+<button id="show">Показать разговоры</button><button id="export">Скачать JSONL</button>
+<details><summary>API-ключ Fish Audio</summary>
+<label>Ключ <input id="fish" type="password" autocomplete="off"></label>
+<button id="connect">Проверить и подключить</button>
+</details>
+<p id="status" role="status"></p><main id="calls"></main>
+<script>
+const byId=id=>document.getElementById(id);
+const base=location.pathname.replace(/\/$/,"");
+async function request(path, options={}) {
+  const headers={Authorization:"Bearer "+byId("admin").value.trim(),...options.headers};
+  const response=await fetch(base+path,{...options,headers,cache:"no-store"});
+  if(!response.ok){const result=await response.json();throw Error(result.error||"Ошибка "+response.status);}
+  return response;
+}
+function action(id,fn) {
+  byId(id).onclick=async()=>{byId("status").textContent="Загрузка…";
+    try{byId("status").textContent=await fn();}catch(e){byId("status").textContent=e.message;}};
+}
+action("show",async()=>{
+  const list=await (await request("/calls")).json();
+  byId("calls").replaceChildren();
+  list.forEach(call=>{
+    const article=document.createElement("article");
+    const title=document.createElement("h2");
+    title.textContent=new Date(call.created*1000).toLocaleString("ru-RU")+" · "+call.model;
+    article.append(title);
+    call.transcript.forEach(row=>{const p=document.createElement("p");p.textContent=(row.role==="caller"?"Гость":"Дед Мороз")+" · "+row.text;article.append(p);});
+    byId("calls").append(article);
+  });
+  return list.length ? "Показано последних: "+list.length : "Журнал пока пуст.";
+});
+action("export",async()=>{
+  const response=await request("/export");
+  const url=URL.createObjectURL(await response.blob());
+  const link=document.createElement("a");link.href=url;link.download="santa-calls.jsonl";
+  link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  return "Файл журнала сформирован.";
+});
+action("connect",async()=>{
+  const field=byId("fish");
+  const key=field.value.trim();
+  field.value="";
+  if(!key)throw Error("Введите ключ Fish Audio.");
+  await request("/credential",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key})});
+  return "Ключ подключён. Можно звонить.";
+});
+</script></html>
