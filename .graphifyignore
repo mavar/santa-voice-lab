@@ -9,3 +9,7 @@
 !/app.py
 !/journal.py
 !/next.config.ts
+!/voice_lab.py
+!/generate_voice_samples.py
+!/capture_voice_samples.py
+!/run_voice_capture.py

@@ -10,3 +10,8 @@
 - `journal.py` — SQLite WAL, очередь записи, журнал и выгрузка.
 - `admin.html` — пароль администратора, настройки таймера, баланс, журнал и подключение ключа.
 - `deploy/Publish-Ru.ps1`, `deploy/install-ru.sh` и `deploy/Smoke-Ru.cjs` — выкладка и проверка сайта.
+
+
+- `app/voices/page.tsx` — каталог, единый аудиоплеер, очередь и рейтинг.
+- `voice_lab.py` — каталог, голосование и выбор голоса в SQLite.
+- `generate_voice_samples.py` и `capture_voice_samples.py` — повторяемый синтез и запись образцов.

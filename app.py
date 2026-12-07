@@ -7,6 +7,7 @@ import os
 import queue
 import time
 import re
+import secrets
 import threading
 import urllib.error
 import urllib.request
@@ -24,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from journal import Journal
+from voice_lab import MODELS, SAMPLE_TEXT, VoiceLab
 
 ROOT = Path(__file__).resolve().parent
 PORT = 8765
@@ -71,7 +73,6 @@ DEFAULT_STORY = (
 FIRST_MESSAGE = "[soft tone] М-м… здравствуй. Это Дед Мороз. Как тебя зовут?"
 API = "https://api.fish.audio"
 ID = re.compile(r"[a-f0-9]{32}")
-MODELS = ("s3-pro", "drama-3", "s2.1-pro")
 BROWSER_TEAM_PROFILES = {
     "s3-pro": "945e0c09c017499aaa1c9c467352a02d",
     "drama-3": "fff98b51acd247ebaf83f96c0b71674b",
@@ -92,11 +93,25 @@ MESSAGES = {
 class SessionOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str
+    use_default_model: bool = False
     voice: str = Field(default="", max_length=32)
     prompt: str = Field(default="", max_length=16000)
     journal: bool = False
     visitor: str = Field(default="", max_length=60)
     fast: bool = False
+
+
+class CatalogVote(BaseModel):
+    value: int = Field(strict=True, ge=-1, le=1)
+
+
+class CatalogVoice(BaseModel):
+    voice_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class VoiceChoice(BaseModel):
+    number: int | None = Field(strict=True, ge=1)
+    model: str
 
 
 class CallSettings(BaseModel):
@@ -143,6 +158,7 @@ def load_profiles():
 def create_app(key, profiles):
     journal = Journal(os.environ["SANTA_JOURNAL"]) if os.getenv("SANTA_JOURNAL") else None
     settings_path = Path(KEY_PATH).with_name("call-settings.json") if KEY_PATH else None
+    voice_lab = VoiceLab(settings_path.parent) if settings_path else None
     settings_lock = threading.Lock()
     call_seconds = DEFAULT_CALL_SECONDS
     if settings_path:
@@ -325,9 +341,90 @@ def create_app(key, profiles):
         key = candidate
         return JSONResponse({"key_ready": True}, headers={"Cache-Control": "no-store"})
 
+    def voter(request):
+        token = request.cookies.get("santa_voice_vote", "")
+        return token if ID.fullmatch(token) else ""
+
+    @app.get("/voices")
+    def audition_page():
+        return FileResponse(ROOT / "out" / "voices.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/voice-catalog")
+    def audition_list(request: Request):
+        identity = voter(request)
+        new_voter = not identity
+        if new_voter:
+            identity = secrets.token_hex(16)
+        response = JSONResponse({
+            "phrase": SAMPLE_TEXT,
+            "voices": voice_lab.catalog(identity) if voice_lab else [],
+        }, headers={"Cache-Control": "no-store"})
+        if new_voter:
+            response.set_cookie("santa_voice_vote", identity, max_age=31536000,
+                                path=request.scope.get("root_path") or "/",
+                                secure=DEPLOYED, httponly=True, samesite="lax")
+        return response
+
+    @app.get("/voice-catalog/{number}/{model}.mp3")
+    def audition_audio(number: int, model: str):
+        if not voice_lab or number < 1 or model not in MODELS:
+            return error_response(404, "Образец не найден.")
+        sample = voice_lab.clip(number, model)
+        if not sample.is_file():
+            return error_response(404, "Образец ещё не готов.")
+        return FileResponse(sample, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.put("/voice-catalog/{number}/vote")
+    def audition_vote(number: int, options: CatalogVote, request: Request):
+        identity = voter(request)
+        if request.headers.get("origin") != ORIGIN or not identity:
+            return error_response(403, "Обновите страницу каталога перед голосованием.")
+        if not voice_lab or number < 1 or not any(voice_lab.clip(number, model).is_file() for model in MODELS):
+            return error_response(404, "Сначала дождитесь образцов для этого голоса.")
+        return JSONResponse(voice_lab.vote(number, identity, options.value), headers={"Cache-Control": "no-store"})
+
+    @app.get("/admin/voices")
+    def admin_voices(request: Request):
+        if not admin(request):
+            return error_response(401, "Введите пароль администратора.")
+        return JSONResponse({
+            "voices": voice_lab.entries() if voice_lab else [],
+            "selected": voice_lab.selected() if voice_lab else None,
+        }, headers={"Cache-Control": "no-store"})
+
+    @app.post("/admin/voices")
+    def add_admin_voice(options: CatalogVoice, request: Request):
+        if not admin(request):
+            return error_response(401, "Введите пароль администратора.")
+        if request.headers.get("origin") != ORIGIN:
+            return error_response(403, "Откройте настройки на странице Santa.")
+        if not voice_lab:
+            return error_response(409, "Каталог отключён.")
+        result = voice(options.voice_id)
+        if isinstance(result, Response):
+            return result
+        voice_lab.import_voices([(options.voice_id, result["title"], True)])
+        return JSONResponse({"title": result["title"]}, headers={"Cache-Control": "no-store"})
+
+    @app.put("/admin/voices")
+    def admin_voice_choice(options: VoiceChoice, request: Request):
+        if not admin(request):
+            return error_response(401, "Введите пароль администратора.")
+        if request.headers.get("origin") != ORIGIN:
+            return error_response(403, "Откройте настройки на странице Santa.")
+        if not voice_lab or options.model not in active_profiles or not voice_lab.choose(options.number, options.model):
+            return error_response(400, "Выберите доступный голос и модель.")
+        return JSONResponse({"selected": voice_lab.selected()}, headers={"Cache-Control": "no-store"})
+
     @app.get("/status")
     def status():
-        return JSONResponse({"key_ready": bool(key), "models": list(active_profiles), "hosted": DEPLOYED, "journal": journal is not None}, headers={"Cache-Control": "no-store"})
+        selected = voice_lab.selected() if voice_lab else None
+        return JSONResponse({
+            "key_ready": bool(key), "models": list(active_profiles), "hosted": DEPLOYED,
+            "journal": journal is not None,
+            "voice_catalog": voice_lab is not None,
+            "default_voice": {"title": selected["title"], "model": selected["model"]} if selected else None,
+        }, headers={"Cache-Control": "no-store"})
 
     @app.get("/voice/{voice_id}")
     def voice(voice_id: str):
@@ -352,17 +449,20 @@ def create_app(key, profiles):
             return error_response(403, "Откройте страницу звонка и попробуйте снова.")
         if not key:
             return error_response(401, "Откройте вкладку «API-ключ» и подключите ключ Fish Audio.")
-        if options.model not in active_profiles:
+        selected = voice_lab.selected() if voice_lab else None
+        model = selected["model"] if selected and options.use_default_model else options.model
+        if model not in active_profiles:
             return error_response(409)
         if options.voice and not ID.fullmatch(options.voice):
             return error_response(400, "Некорректный ID голоса.")
-        payload = {"agent_id": active_profiles[options.model], "record_audio": False}
+        payload = {"agent_id": active_profiles[model], "record_audio": False}
         overrides = {}
-        if options.voice:
-            overrides["voice_id"] = options.voice
+        voice_id = options.voice or (selected["voice_id"] if selected else "")
+        if voice_id:
+            overrides["voice_id"] = voice_id
         identity = journal.visitor(options.visitor) if journal and options.journal else None
         prompt = DEFAULT_STORY
-        if options.model != "s2.1-pro":
+        if model != "s2.1-pro":
             prompt += " При необходимости выдели одно слово тегом <emphasis> или <soft>. Не смешивай несколько эффектов."
         if options.prompt.strip():
             prompt += " Пожелания гостя к стилю, если они не противоречат правилам выше: " + options.prompt.strip()
@@ -388,7 +488,7 @@ def create_app(key, profiles):
                     timer = threading.Timer(duration + FAREWELL_GRACE_SECONDS + 25, expire)
                     timer.daemon = True
                     timer.start()
-            ticket = journal.issue(options.model, identity) if journal and options.journal else None
+            ticket = journal.issue(model, identity) if journal and options.journal else None
             return JSONResponse({"session": result, "journal_ticket": ticket,
                                  "call_seconds": duration, "farewell_grace_seconds": FAREWELL_GRACE_SECONDS},
                                 headers={"Cache-Control": "no-store"})

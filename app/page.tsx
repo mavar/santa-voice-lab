@@ -56,14 +56,14 @@ type Call = {
   };
 };
 type Line = { speaker: string; text: string };
-type Preferences = { voices: Voice[]; voice: string; model: Model; prompt: string; nextVoice: number; fast: boolean };
-const defaults: Preferences = { voices: [firstVoice], voice: firstVoice.id, model: "s3-pro", prompt: startPrompt, nextVoice: 2, fast: false };
+type Preferences = { voices: Voice[]; voice: string; model: Model; useDefaultModel: boolean; prompt: string; nextVoice: number; fast: boolean };
+const defaults: Preferences = { voices: [firstVoice], voice: firstVoice.id, model: "s3-pro", useDefaultModel: true, prompt: startPrompt, nextVoice: 2, fast: false };
 
 function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem("santa-preferences-v1") ?? "null");
     if (saved && Array.isArray(saved.voices)) {
-      return { ...defaults, ...saved, prompt: [previousStartPrompt, calmStartPrompt].includes(saved.prompt) ? startPrompt : (saved.prompt ?? startPrompt) };
+      return { ...defaults, ...saved, useDefaultModel: saved.useDefaultModel ?? saved.model === defaults.model, prompt: [previousStartPrompt, calmStartPrompt].includes(saved.prompt) ? startPrompt : (saved.prompt ?? startPrompt) };
     }
   } catch { /* Start with the published baseline. */ }
   return defaults;
@@ -84,6 +84,8 @@ export default function Santa() {
   const [settings, setSettings] = useState(false);
   const [hosted, setHosted] = useState(Boolean(base));
   const [canJournal, setCanJournal] = useState(false);
+  const [hasVoiceCatalog, setHasVoiceCatalog] = useState(Boolean(base));
+  const [defaultVoice, setDefaultVoice] = useState<{title: string; model: Model} | null>(null);
   const [saveCall, setSaveCall] = useState(false);
   const [remember, setRemember] = useState(false);
   const [keyTab, setKeyTab] = useState(false);
@@ -118,6 +120,8 @@ export default function Santa() {
       setModels(data.models);
       setHosted(Boolean(data.hosted));
       setCanJournal(Boolean(data.journal));
+      setHasVoiceCatalog(Boolean(data.voice_catalog));
+      setDefaultVoice(data.default_voice ?? null);
     }).catch(() => setStatus("Локальный сервер недоступен. Перезапустите Santa."));
     function leave() {
       sounds.current?.dispose();
@@ -284,7 +288,7 @@ export default function Santa() {
     try {
       const response = await fetch(base + "/session", { method: "POST", signal: call.abort.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: prefs.model, voice: selectedVoice.id === firstVoice.id ? "" : selectedVoice.id,
+        body: JSON.stringify({ model: prefs.model, use_default_model: prefs.useDefaultModel, voice: selectedVoice.id === firstVoice.id ? "" : selectedVoice.id,
           prompt: prefs.prompt.trim() === startPrompt ? "" : prefs.prompt,
           journal: canJournal && saveCall, visitor, fast: prefs.fast }) });
       const result = await response.json();
@@ -456,12 +460,18 @@ export default function Santa() {
 
       {settings && <section id="settings" className="mt-4 rounded-3xl border border-snow/20 bg-forest-900 p-4 sm:p-6">
         <h2 className="font-serif text-2xl">Настройки</h2>
+        {hasVoiceCatalog && <a className="mt-3 inline-block min-h-11 py-2 text-gold underline" href={base + "/voices"}>Послушать голоса Деда Мороза</a>}
         <fieldset disabled={busy} className="mt-4 grid min-w-0 gap-4">
-          <label>Модель голоса<select className={inputClass} value={prefs.model} onChange={event => save(p => ({ ...p, model: event.target.value as Model }))}>
+          <label>Модель голоса<select className={inputClass} value={hasVoiceCatalog && prefs.useDefaultModel ? "default" : prefs.model} onChange={event => {
+            const value = event.target.value;
+            save(p => value === "default" ? { ...p, useDefaultModel: true } :
+              { ...p, model: value as Model, useDefaultModel: false });
+          }}>
+            {hasVoiceCatalog && <option value="default">Как в админке · {modelLabels[defaultVoice?.model ?? "s3-pro"]}</option>}
             {(Object.keys(modelLabels) as Model[]).map(model => <option key={model} value={model} disabled={!models.includes(model)}>{modelLabels[model]}</option>)}
           </select></label>
           <label>Голос<select className={inputClass} value={prefs.voice} onChange={event => save(p => ({ ...p, voice: event.target.value }))}>
-            {prefs.voices.map(voice => <option key={voice.id} value={voice.id}>{String(voice.number).padStart(2, "0")} · {voice.title}</option>)}
+            {prefs.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.id === firstVoice.id && defaultVoice ? "Как в админке · " + defaultVoice.title : String(voice.number).padStart(2, "0") + " · " + voice.title}</option>)}
           </select></label>
           <form onSubmit={event => { event.preventDefault(); void addVoice(); }}>
             <label htmlFor="voice-id">Добавить голос по ID или ссылке Fish Audio</label>

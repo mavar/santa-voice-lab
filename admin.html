@@ -19,8 +19,8 @@ a { color:var(--gold); text-underline-offset:.2em; }
 .panel { min-width:0; padding:clamp(1rem,4vw,1.5rem); background:#10372e; border:1px solid var(--line); border-radius:1.25rem; }
 .panel p, #status { color:var(--muted); }
 label { display:block; margin-top:.8rem; font-size:.91rem; font-weight:650; }
-input,button { width:100%; min-height:46px; border:1px solid var(--line); border-radius:.72rem; font:inherit; }
-input { margin:.35rem 0 0; padding:.65rem .8rem; color:var(--snow); background:#08271f; }
+input,button,select { width:100%; min-height:46px; border:1px solid var(--line); border-radius:.72rem; font:inherit; }
+input,select { margin:.35rem 0 0; padding:.65rem .8rem; color:var(--snow); background:#08271f; }
 button { padding:.55rem .8rem; font-weight:700; color:#2d1f13; background:linear-gradient(#ffe4aa,var(--gold)); border-color:#f6cb86; box-shadow:0 2px 0 #9c652c; cursor:pointer; }
 button.secondary { color:var(--gold); background:#193f34; border-color:#719783; box-shadow:0 2px 0 #071f19; }
 button:disabled { opacity:.65; cursor:wait; }
@@ -90,6 +90,30 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
         <button id="timer-load" class="secondary" type="button">Показать текущее время</button>
       </div>
     </form>
+  </section>
+  <section class="panel" aria-labelledby="voices-title">
+    <h2 id="voices-title">Голос для звонков</h2>
+    <p><a href="./voices">Открыть каталог и оценки</a></p>
+    <button id="voices-load" class="secondary" type="button" style="margin-top:.75rem">Показать список голосов</button>
+    <form id="voices-form" hidden>
+      <label for="catalog-voice">Голос из каталога</label>
+      <select id="catalog-voice"></select>
+      <p id="voice-detail" hidden style="overflow-wrap:anywhere">Fish Audio ID <code id="catalog-voice-id"></code></p>
+      <label for="catalog-model">Модель для звонков</label>
+      <select id="catalog-model" required>
+        <option value="s3-pro">S3 Pro</option>
+        <option value="drama-3">Drama 3</option>
+        <option value="s2.1-pro">S2.1 Pro</option>
+      </select>
+      <div class="actions"><button id="voices-save" type="submit">Назначить для новых звонков</button></div>
+    </form>
+    <details class="actions"><summary>Добавить другой голос</summary>
+      <form id="voice-add-form">
+        <label for="catalog-id">ID или ссылка Fish Audio</label>
+        <input id="catalog-id" required autocomplete="off" spellcheck="false">
+        <div class="actions"><button id="voices-add" type="submit">Добавить в каталог</button></div>
+      </form>
+    </details>
   </section>
 </div>
 <p id="status" role="status"></p>
@@ -191,6 +215,58 @@ action("timer-save", async () => {
   })).json();
   return "Таймер сохранён: " + data.call_seconds + " сек.";
 }, "timer-form");
+function formatVoice(voice) {
+  return String(voice.number).padStart(2, "0") + " · " + voice.title;
+}
+let voiceChoices = [];
+function showVoiceId() {
+  const voice = voiceChoices.find(entry => entry.number === Number(byId("catalog-voice").value));
+  byId("voice-detail").hidden = !voice;
+  byId("catalog-voice-id").textContent = voice?.voice_id || "";
+}
+byId("catalog-voice").addEventListener("change", showVoiceId);
+async function loadVoices() {
+  const data = await (await request("/voices")).json();
+  voiceChoices = data.voices;
+  const select = byId("catalog-voice");
+  select.replaceChildren(new Option("Штатный голос агента", ""));
+  data.voices.forEach(voice => {
+    const option = new Option(formatVoice(voice) + (voice.available ? "" : " · недоступен"), voice.number);
+    option.disabled = !voice.available;
+    select.add(option);
+  });
+  const selected = data.selected;
+  if (selected) {
+    select.value = String(selected.number);
+    byId("catalog-model").value = selected.model;
+  }
+  byId("voices-form").hidden = !data.voices.some(voice => voice.available);
+  showVoiceId();
+  return selected ? "Текущий голос · " + formatVoice(selected) : "В каталоге голосов: " + data.voices.length + ".";
+}
+action("voices-load", loadVoices);
+action("voices-save", async () => {
+  const data = await (await request("/voices", {
+    method: "PUT", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({number: byId("catalog-voice").value ? Number(byId("catalog-voice").value) : null,
+      model: byId("catalog-model").value})
+  })).json();
+  return data.selected ? "Для новых звонков выбран голос · " + formatVoice(data.selected) : "Восстановлен штатный голос.";
+}, "voices-form");
+action("voices-add", async () => {
+  const field = byId("catalog-id");
+  const raw = field.value.trim().toLowerCase();
+  const voiceId = raw.match(/^[a-f0-9]{32}$/)?.[0] ??
+    raw.match(/^https:\/\/fish\.audio\/[^?#]*\/([a-f0-9]{32})\/?(?:[?#].*)?$/)?.[1];
+  if (!voiceId) throw Error("Введите ID из 32 символов или ссылку Fish Audio.");
+  const data = await (await request("/voices", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({voice_id: voiceId})
+  })).json();
+  field.value = "";
+  await loadVoices();
+  return "Добавлен голос «" + data.title + "».";
+}, "voice-add-form");
 action("show", async () => {
   const list=await (await request("/calls")).json();
   byId("calls").replaceChildren();

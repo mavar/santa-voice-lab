@@ -7,7 +7,7 @@ $env:NEXT_TELEMETRY_DISABLED = '1'
 npm.cmd run build
 if ($LASTEXITCODE -ne 0) { throw 'Next.js build failed' }
 $archive = Join-Path ([IO.Path]::GetTempPath()) "santa-web-$Release.tgz"
-tar.exe -czf $archive app.py journal.py admin.html fish-profiles.json requirements.txt out
+tar.exe -czf $archive app.py journal.py voice_lab.py generate_voice_samples.py capture_voice_samples.py run_voice_capture.py admin.html fish-profiles.json requirements.txt out
 if ($LASTEXITCODE -ne 0) { throw 'Archive failed' }
 ssh -o BatchMode=yes $Remote 'install -d -m 0755 /opt/santa-web-v2'
 if ($LASTEXITCODE -ne 0) { throw 'SSH setup failed' }
