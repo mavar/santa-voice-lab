@@ -5,7 +5,7 @@ import { Mic, PhoneOff, SlidersHorizontal, Snowflake } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 
-const fishUrl = "https://fish.audio/ru/app/agents/945e0c09c017499aaa1c9c467352a02d/";
+const fishUrl = "https://fish.audio/ru/app/agents/b5a0451eb92c4bbaa6e674b6d4597952/";
 const firstVoice = { id: "a8b41c9402d1411d832af0e080c8804f", title: "Мудрый Рассказчик", number: 1 };
 const startPrompt = "Ты Дед Мороз, виртуальный сказочный собеседник. Говори по-русски, тепло и коротко, задавай один вопрос за раз. Спроси, как обращаться к собеседнику. Если назовёт имя, скажи о нём что-нибудь доброе без выдумок и спроси про любимое зимнее занятие. Подхвати ответ, расскажи короткую историю про оленей или загадай загадку. Сначала отвечай на вопросы собеседника и уступай слово, когда тебя перебивают. Имя добровольно, других личных данных не проси и подарков не обещай. Если пора прощаться, пожелай доброго Нового года.";
 const modelLabels = { "s3-pro": "S3 Pro", "drama-3": "Drama 3", "s2.1-pro": "S2.1 Pro" };
@@ -39,6 +39,11 @@ function readVoiceId(value: string) {
 export default function Santa() {
   const [prefs, setPrefs] = useState(defaults);
   const [settings, setSettings] = useState(false);
+  const [keyTab, setKeyTab] = useState(false);
+  const [keyStatus, setKeyStatus] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [textTurn, setTextTurn] = useState("");
+  const keyInput = useRef<HTMLInputElement>(null);
   const [keyReady, setKeyReady] = useState<boolean | null>(null);
   const [models, setModels] = useState<Model[]>(["s3-pro"]);
   const [phase, setPhase] = useState<"idle" | "confirm" | "joining" | "live">("idle");
@@ -80,6 +85,37 @@ export default function Santa() {
       try { localStorage.setItem("santa-preferences-v1", JSON.stringify(next)); } catch {}
       return next;
     });
+  }
+
+  async function updateKey(remove = false) {
+    const value = remove ? "" : keyInput.current?.value.trim();
+    if (!remove && !value) { setKeyStatus("Введите API-ключ Fish Audio."); return; }
+    setKeyBusy(true);
+    setKeyStatus(remove ? "Отключаю ключ…" : "Проверяю ключ и доступ к приватным профилям…");
+    try {
+      const response = await fetch("/credential", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: value }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      setKeyReady(result.key_ready);
+      setKeyStatus(result.key_ready ? "Ключ подключён. Все три приватных профиля доступны." : "Ключ отключён.");
+      setStatus(result.key_ready ? "Готов к разговору" : "Для звонка нужен API-ключ Fish Audio.");
+    } catch (error) {
+      setKeyStatus(error instanceof Error ? error.message : "Не удалось проверить ключ.");
+    } finally {
+      if (keyInput.current) keyInput.current.value = "";
+      setKeyBusy(false);
+    }
+  }
+
+  async function sendText() {
+    const current = active.current?.session;
+    const value = textTurn.trim();
+    if (!current || !value) return;
+    try {
+      await current.sendUserMessage(value, { audio: true });
+      setTextTurn("");
+    } catch { setStatus("Не удалось отправить сообщение."); }
   }
 
   async function addVoice() {
@@ -127,7 +163,7 @@ export default function Santa() {
   }
 
   function requestCall() {
-    if (keyReady !== true) { setStatus(keyReady === false ? "Для звонка нужен новый API-ключ Fish Audio." : "Перезапустите локальный сервер Santa."); return; }
+    if (keyReady !== true) { setKeyTab(true); setSettings(false); setStatus(keyReady === false ? "Для звонка нужен новый API-ключ Fish Audio." : "Перезапустите локальный сервер Santa."); return; }
     if (!models.includes(prefs.model)) { setSettings(true); setStatus("Выберите опубликованный профиль модели."); return; }
     setStatus("Подтвердите запуск короткого звонка");
     setPhase("confirm");
@@ -199,15 +235,32 @@ export default function Santa() {
     <main className="mx-auto max-w-3xl px-4 pb-12 pt-5 sm:px-8 sm:pt-12">
       <header className="mb-5 flex items-center justify-between gap-4">
         <h1 className="font-serif text-2xl sm:text-4xl">Звонок Деду Морозу</h1>
-        <Button aria-expanded={settings} aria-controls="settings" onClick={() => setSettings(!settings)} className="flex items-center gap-2 border border-snow/30">
+        <Button aria-expanded={settings} aria-controls="settings" onClick={() => { setSettings(!settings); setKeyTab(false); }} className="flex items-center gap-2 border border-snow/30">
           <SlidersHorizontal size={17} aria-hidden /> Настройки
         </Button>
       </header>
+      <nav className="mb-4 flex gap-2" aria-label="Разделы Santa">
+        <Button aria-pressed={!keyTab} onClick={() => setKeyTab(false)} className={!keyTab ? "bg-gold text-forest-950" : "border border-snow/30"}>Разговор</Button>
+        <Button aria-pressed={keyTab} onClick={() => { setKeyTab(true); setSettings(false); }} className={keyTab ? "bg-gold text-forest-950" : "border border-snow/30"}>API-ключ</Button>
+      </nav>
+      {keyTab && <section className="mb-4 rounded-3xl border border-snow/20 bg-forest-900 p-4 sm:p-6">
+        <h2 className="font-serif text-2xl">Ключ Fish Audio</h2>
+        <p className="mt-2 text-sm text-snow/80">Ключ хранится в памяти локального сервера до его остановки.</p>
+        <form className="mt-4" autoComplete="off" onSubmit={event => { event.preventDefault(); void updateKey(); }}>
+          <label htmlFor="fish-key">API-ключ Fish Audio</label>
+          <input id="fish-key" ref={keyInput} type="password" autoComplete="off" spellCheck={false} className={inputClass} disabled={keyBusy || busy} />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="submit" disabled={keyBusy || busy} className="bg-gold text-forest-950">Подключить ключ</Button>
+            {keyReady && <Button type="button" disabled={keyBusy || busy} onClick={() => { void updateKey(true); }} className="border border-snow/30">Отключить ключ</Button>}
+          </div>
+          <p className="mt-2 text-sm text-snow/80" role="status">{keyStatus || (keyReady ? "Ключ подключён." : "")}</p>
+        </form>
+      </section>}
       <section className="overflow-hidden rounded-[2rem] border border-gold/35 bg-forest-900 px-4 py-6 text-center sm:px-10 sm:py-10">
         <div className="mx-auto mb-4 grid size-20 place-items-center rounded-full border border-gold/50 text-gold sm:size-24" aria-hidden><Snowflake size={46} strokeWidth={1} /></div>
         <p className="text-sm text-snow/75">{modelLabels[prefs.model]} · {selectedVoice.title}</p>
         <p className="mx-auto my-2 max-w-md text-lg font-medium" role="status">{status}</p>
-        {keyReady === false && <p className="mx-auto mb-4 max-w-md text-sm text-snow/80">Запустите «Подключить ключ Fish Audio.cmd» или откройте <a className="underline" href={fishUrl} target="_blank" rel="noreferrer">тестовый звонок в Fish Audio</a>.</p>}
+        {keyReady === false && <p className="mx-auto mb-4 max-w-md text-sm text-snow/80">Подключите ключ во вкладке «API-ключ» или откройте <a className="underline" href={fishUrl} target="_blank" rel="noreferrer">тестовый звонок в Fish Audio</a>.</p>}
         {phase === "idle" && <Button onClick={requestCall} className="mx-auto mt-3 flex w-full max-w-sm items-center justify-center gap-2 bg-gold text-forest-950"><Mic size={19} aria-hidden /> Начать разговор</Button>}
         {phase === "confirm" && <div className="mt-4"><p className="text-sm">До 5 минут по тарифу Fish Audio. Убедитесь, что есть кредит.</p><div className="mt-3 flex flex-wrap justify-center gap-2"><Button onClick={start} className="bg-gold text-forest-950">Позвонить</Button><Button className="border border-snow/30" onClick={() => { setPhase("idle"); setStatus("Готов к разговору"); }}>Отмена</Button></div></div>}
         {busy && <div className="mt-4">
@@ -216,6 +269,10 @@ export default function Santa() {
         </div>}
       </section>
       {latency !== null && <p className="mt-3 text-center text-sm text-snow/80">Финальная расшифровка → начало реплики в интерфейсе · {latency} мс</p>}
+      {phase === "live" && <form className="my-4 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void sendText(); }}>
+        <label className="min-w-0 flex-1">Сообщение Деду Морозу<input className={inputClass} maxLength={500} value={textTurn} onChange={event => setTextTurn(event.target.value)} /></label>
+        <Button type="submit" disabled={!textTurn.trim()} className="border border-snow/30">Отправить</Button>
+      </form>}
       {Object.keys(lines).length > 0 && <section aria-label="Расшифровка" className="my-4 max-h-80 space-y-3 overflow-auto rounded-3xl bg-forest-900 p-4" aria-live="polite">
         {Object.entries(lines).map(([id, line]) => <p key={id}><strong className="text-gold">{line.speaker}</strong> · {line.text}</p>)}
       </section>}

@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 ROOT = Path(__file__).resolve().parent
@@ -74,6 +75,45 @@ def create_app(key, profiles):
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
     lock = threading.Lock()
 
+    @app.post("/credential")
+    async def credential(request: Request):
+        nonlocal key
+        if request.headers.get("origin") != ORIGIN:
+            return error_response(403, "Ключ можно подключить только в локальном интерфейсе.")
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeError):
+            return error_response(400, "Введите ключ Fish Audio.")
+        raw = body.get("key") if isinstance(body, dict) else None
+        if not isinstance(raw, str):
+            return error_response(400, "Введите ключ Fish Audio.")
+        candidate = raw.strip()
+        if not candidate:
+            key = ""
+            return JSONResponse({"key_ready": False}, headers={"Cache-Control": "no-store"})
+        if not re.fullmatch(r"sk-fish-[A-Za-z0-9_-]{20,180}", candidate):
+            return error_response(400, "Ожидается API-ключ Fish Audio с префиксом sk-fish-.")
+        try:
+            info = await run_in_threadpool(fish_request, candidate, "/apikey/self")
+            if info.get("spend_limit_exceeded"):
+                return error_response(402, "Исчерпан лимит расходов этого ключа Fish Audio.")
+            scopes = info.get("effective_scopes", [])
+            if info.get("key_type") == "scoped" and "agents:session" not in scopes:
+                return error_response(403, "Ключ действителен. Добавьте разрешение agents:session в Fish Audio, чтобы запускать приватные звонки.")
+            agents = await run_in_threadpool(fish_request, candidate, "/v1/agent/agents")
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            return error_response(code)
+        except (OSError, ValueError):
+            return error_response(502, "Не удалось связаться с Fish Audio для проверки ключа.")
+        available = {entry.get("agent_id") for entry in agents.get("agents", [])
+                     if entry.get("publication_state") == "live" and entry.get("public_enabled") is False}
+        if not set(profiles.values()).issubset(available):
+            return error_response(403, "Ключ должен видеть все приватные профили Santa в их рабочем пространстве.")
+        key = candidate
+        return JSONResponse({"key_ready": True}, headers={"Cache-Control": "no-store"})
+
     @app.get("/status")
     def status():
         return JSONResponse({"key_ready": bool(key), "models": list(profiles)}, headers={"Cache-Control": "no-store"})
@@ -100,7 +140,7 @@ def create_app(key, profiles):
         if request.headers.get("origin") != ORIGIN:
             return error_response(403, "Звонок доступен из локального интерфейса.")
         if not key:
-            return error_response(401, "Запустите «Подключить ключ Fish Audio.cmd».")
+            return error_response(401, "Откройте вкладку «API-ключ» и подключите ключ Fish Audio.")
         if not options.confirmed:
             return error_response(400, "Подтвердите запуск звонка.")
         if options.model not in profiles:
@@ -121,9 +161,14 @@ def create_app(key, profiles):
             result = fish_request(key, "/v1/agent/sessions", payload)
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
         except urllib.error.HTTPError as error:
-            code = error.code
-            error.close()
-            return error_response(code)
+            with error:
+                try:
+                    details = json.loads(error.read(4096))
+                except (ValueError, UnicodeError):
+                    details = {}
+            if isinstance(details, dict) and details.get("required_scope") == "agents:session":
+                return error_response(403, "Ключ Fish Audio действителен, но ему не выдано разрешение agents:session.")
+            return error_response(error.code)
         except (OSError, ValueError):
             return error_response(502, "Fish Audio не ответил. Повторите вручную.")
         finally:
