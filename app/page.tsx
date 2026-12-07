@@ -8,13 +8,24 @@ import { Button } from "../components/ui/button";
 const base = process.env.NEXT_PUBLIC_SANTA_BASE_PATH || "";
 const finishSignal = "[ВРЕМЯ ЗАВЕРШАТЬ]";
 const firstVoice = { id: "a8b41c9402d1411d832af0e080c8804f", title: "Мудрый Рассказчик", number: 1 };
-const startPrompt = "Дед Мороз, веди тёплый новогодний разговор. Узнай, как обращаться к гостю, скажи добрые слова или достоверный факт об имени, спроси о зимнем занятии или мечте. Один вопрос за раз, подарков не обещай. По сигналу [ВРЕМЯ ЗАВЕРШАТЬ] коротко попрощайся по имени, с доброй шуткой и поздравлением.";
+const previousStartPrompt = "Дед Мороз, веди тёплый новогодний разговор. Узнай, как обращаться к гостю, скажи добрые слова или достоверный факт об имени, спроси о зимнем занятии или мечте. Один вопрос за раз, подарков не обещай. По сигналу [ВРЕМЯ ЗАВЕРШАТЬ] коротко попрощайся по имени, с доброй шуткой и поздравлением.";
+const startPrompt = "Говори спокойно и тепло. Назови гостя по имени при знакомстве, дальше обращайся по имени редко. Перед прощанием полностью ответь на последний вопрос и мягко пригласи созвониться ещё.";
+const closingPhrase = /(?:до новой встречи|до скорой встречи|до свидания)[.!…\s]*$/i;
+const goodbyeAfterSeconds = 112;
+const callLimitSeconds = 185;
+const quietLevel = .035;
+const naturalPauseMs = 1000;
+
+function spokenText(text: string) {
+  return text.replace(/\[(?:calm|soft tone|break|gentle breath)\]|<\/?(?:emphasis|soft)>/gi, "").trim();
+}
+
 const modelLabels = { "s3-pro": "S3 Pro", "drama-3": "Drama 3", "s2.1-pro": "S2.1 Pro" };
 const modeLabels = { listening: "Дед Мороз слушает", thinking: "Дед Мороз думает", speaking: "Дед Мороз говорит" };
 const inputClass = "mt-2 min-h-12 w-full rounded-xl border border-snow/25 bg-forest-950 px-3 py-2 text-snow";
 type Voice = typeof firstVoice;
 type Model = keyof typeof modelLabels;
-type Call = { abort: AbortController; session?: AgentSession; timer?: number; finalId?: string; agentId?: string; pending?: { time: number; previous?: string }; ticket?: string; logged?: Map<string, { role: string; text: string }>; closing?: boolean; farewell?: boolean };
+type Call = { abort: AbortController; session?: AgentSession; timer?: number; finalId?: string; agentId?: string; agentTurn?: number; pending?: { time: number; previous?: string }; ticket?: string; logged?: Map<string, { role: string; text: string }>; closingAt?: number; closeAttempts: number; lastActivity: number; farewell: boolean; closingAudio: boolean; userTurn: number; closingTurn?: number };
 type Line = { speaker: string; text: string };
 type Preferences = { voices: Voice[]; voice: string; model: Model; prompt: string; nextVoice: number; fast: boolean };
 const defaults: Preferences = { voices: [firstVoice], voice: firstVoice.id, model: "s3-pro", prompt: startPrompt, nextVoice: 2, fast: false };
@@ -22,7 +33,9 @@ const defaults: Preferences = { voices: [firstVoice], voice: firstVoice.id, mode
 function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem("santa-preferences-v1") ?? "null");
-    if (saved && Array.isArray(saved.voices)) return { ...defaults, ...saved };
+    if (saved && Array.isArray(saved.voices)) {
+      return { ...defaults, ...saved, prompt: saved.prompt === previousStartPrompt ? startPrompt : (saved.prompt ?? startPrompt) };
+    }
   } catch { /* Start with the published baseline. */ }
   return defaults;
 }
@@ -68,6 +81,7 @@ export default function Santa() {
 
   useEffect(() => {
     setPrefs(readPreferences());
+    try { setRemember(Boolean(localStorage.getItem("santa-return-v1"))); } catch {}
     fetch(base + "/status").then(r => r.json()).then(data => {
       setKeyReady(data.key_ready);
       setModels(data.models);
@@ -198,9 +212,12 @@ export default function Santa() {
       setStatus("Выберите опубликованный профиль модели.");
       return;
     }
-    const call: Call = { abort: new AbortController(), logged: new Map() };
+    const call: Call = {
+      abort: new AbortController(), logged: new Map(), closeAttempts: 0,
+      lastActivity: performance.now(), farewell: false, closingAudio: false, userTurn: 0,
+    };
     let visitor = "";
-    if (saveCall && remember) {
+    if (remember) {
       try {
         visitor = localStorage.getItem("santa-return-v1") || crypto.randomUUID();
         localStorage.setItem("santa-return-v1", visitor);
@@ -213,8 +230,8 @@ export default function Santa() {
     setSeconds(0);
     setLatency(null);
     function line(speaker: string, segmentId: string, text: string) {
-      if (text.trim() === finishSignal) return;
-      if (active.current === call) setLines(previous => ({ ...previous, [speaker + segmentId]: { speaker, text } }));
+      if (!text || text.trim() === finishSignal || active.current !== call) return;
+      setLines(previous => ({ ...previous, [speaker + segmentId]: { speaker, text } }));
     }
     try {
       const response = await fetch(base + "/session", { method: "POST", signal: call.abort.signal,
@@ -232,34 +249,45 @@ export default function Santa() {
         callbacks: {
           onModeChange: mode => {
             if (active.current !== call) return;
-            if (call.farewell && mode === "listening") { end(); return; }
+            call.lastActivity = performance.now();
             setStatus(modeLabels[mode]);
           },
           onDisconnect: () => finish(call, "Связь завершена"),
           onError: ({ code }) => { if (active.current === call) setStatus("Ошибка связи: " + code); },
           onUserTranscript: ({ segmentId, text, final }) => {
+            if (active.current !== call || !text.trim() || text.trim() === finishSignal) return;
             line("Вы", segmentId, text);
-            if (active.current === call && final && call.finalId !== segmentId) {
+            call.lastActivity = performance.now();
+            if (final && call.finalId !== segmentId) {
               call.finalId = segmentId;
-              if (text.trim() && text.trim() !== finishSignal) {
-                call.logged?.set("u:"+segmentId,{role:"caller",text:text.slice(0,500)});
-              }
-              call.pending = { time: performance.now(), previous: call.agentId };
+              call.userTurn++;
+              call.farewell = false;
+              call.logged?.set("u:"+segmentId,{role:"caller",text:text.slice(0,500)});
+              call.pending = { time: call.lastActivity, previous: call.agentId };
             }
           },
           onAgentResponseDelta: ({ segmentId, text }) => {
-            line("Дед Мороз", segmentId, text);
             if (active.current !== call) return;
+            line("Дед Мороз", segmentId, spokenText(text));
+            call.lastActivity = performance.now();
+            if (call.agentId !== segmentId) call.agentTurn = call.userTurn;
             call.agentId = segmentId;
             if (call.pending && text.trim() && segmentId !== call.pending.previous) {
-              setLatency(Math.round(performance.now() - call.pending.time));
+              setLatency(Math.round(call.lastActivity - call.pending.time));
               call.pending = undefined;
             }
           },
           onAgentResponse: ({ segmentId, text }) => {
-            line("Дед Мороз", segmentId, text);
-            if (text.trim()) call.logged?.set("a:"+segmentId,{role:"santa",text:text.slice(0,500)});
-            if (call.closing && /с наступающим|с новым годом|до свидания|до встречи/i.test(text)) call.farewell = true;
+            if (active.current !== call) return;
+            const spoken = spokenText(text);
+            line("Дед Мороз", segmentId, spoken);
+            call.lastActivity = performance.now();
+            if (spoken) call.logged?.set("a:"+segmentId,{role:"santa",text:spoken.slice(0,500)});
+            if (call.closingAt !== undefined && closingPhrase.test(spoken) &&
+                (call.agentId !== segmentId || call.agentTurn === call.userTurn)) {
+              call.farewell = true;
+              call.closingTurn = call.userTurn;
+            }
           },
         },
       });
@@ -269,14 +297,36 @@ export default function Santa() {
       setStatus(modeLabels[session.mode] || "На связи");
       const time = performance.now();
       call.timer = window.setInterval(() => {
-        const elapsed = Math.floor((performance.now() - time) / 1000);
+        const now = performance.now();
+        const elapsed = Math.floor((now - time) / 1000);
+        const input = session.getInputVolume();
+        const output = session.getOutputVolume();
         setSeconds(elapsed);
-        setVolume(Math.min(1, Math.max(session.getOutputVolume(), session.getInputVolume()) * 4));
-        if (elapsed >= 112 && !call.closing && (session.mode === "listening" || elapsed >= 120)) {
-          call.closing = true;
-          void Promise.resolve().then(() => session.sendUserMessage(finishSignal, { audio: true })).catch(() => {});
+        setVolume(Math.min(1, Math.max(input, output) * 4));
+
+        if (output > quietLevel && call.closingAt !== undefined) call.closingAudio = true;
+        if (input > quietLevel || output > quietLevel || session.mode !== "listening") {
+          call.lastActivity = now;
         }
-        if (elapsed >= 130) end();
+        const quiet = now - call.lastActivity >= naturalPauseMs;
+
+        if (quiet && call.farewell && call.closingAudio) {
+          end();
+          return;
+        }
+        const closeTimedOut = call.closingAt !== undefined &&
+          now - call.lastActivity >= (call.closingTurn === call.userTurn ? 12000 : 2600);
+        if (elapsed >= goodbyeAfterSeconds && quiet && call.closeAttempts < 3 &&
+            (call.closingAt === undefined || closeTimedOut)) {
+          call.closingAt = now;
+          call.closingTurn = call.userTurn;
+          call.closeAttempts++;
+          call.closingAudio = false;
+          call.farewell = false;
+          call.lastActivity = now;
+          try { session.sendUserMessage(finishSignal, { audio: true }); } catch {}
+        }
+        if (elapsed >= callLimitSeconds) end();
       }, 100);
     } catch (error) {
       const message = error instanceof DOMException && error.name === "NotAllowedError"
@@ -355,8 +405,13 @@ export default function Santa() {
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" aria-pressed={saveCall} className="border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
                 onClick={() => setSaveCall(!saveCall)}>Сохранить текст звонка · {saveCall ? "вкл." : "выкл."}</Button>
-              {saveCall && <Button type="button" aria-pressed={remember} className="border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
-                onClick={() => setRemember(!remember)}>Помнить этот браузер · {remember ? "вкл." : "выкл."}</Button>}
+              {(saveCall || remember) && <Button type="button" aria-pressed={remember} className="border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
+                onClick={() => {
+                  if (remember) {
+                    try { localStorage.removeItem("santa-return-v1"); } catch {}
+                  }
+                  setRemember(!remember);
+                }}>Помнить этот браузер · {remember ? "вкл." : "выкл."}</Button>}
               <Button type="button" className="border border-snow/30" onClick={() => {
                 try { localStorage.removeItem("santa-return-v1"); } catch {}
                 setRemember(false);

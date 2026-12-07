@@ -36,6 +36,7 @@ const cfg=Object.fromEntries(fs.readFileSync(accessFile,"utf8").replace(/^\uFEFF
  await page.getByRole("button", {name:"Настройки", exact:true}).click();
  await page.getByText("Журнал и память", {exact:true}).click();
  await page.getByRole("button", {name:/Сохранить текст звонка/}).click();
+ await page.getByRole("button", {name:/Помнить этот браузер/}).click();
  await page.getByRole("button", {name:"Настройки", exact:true}).click();
  const response = page.waitForResponse(r => r.url().endsWith("/session") && r.request().method()==="POST", {timeout:30000});
  const started = Date.now();
@@ -68,7 +69,7 @@ const cfg=Object.fromEntries(fs.readFileSync(accessFile,"utf8").replace(/^\uFEFF
    await page.getByText("Разговор завершён", {exact:true}).waitFor();
    await call.waitFor();
  } else {
-   for (const [seconds, turn] of [["0:45", "Да, под музыку веселее. Научился не падать на поворотах. А твои олени любят музыку?"], ["1:15", "Хочу научиться кататься задом наперёд. А однажды я помог другу сделать кормушку."], ["1:40", "Мечтаю, чтобы моя команда выиграла дружеский матч."]]) {
+   for (const [seconds, turn] of [["0:45", "Да, под музыку веселее. Научился не падать на поворотах. А твои олени любят музыку?"], ["1:15", "Хочу научиться кататься задом наперёд. А однажды я помог другу сделать кормушку."], ["1:48", "И последний вопрос. Как называется город, в котором ты живёшь?"]]) {
      await clock.filter({hasText: seconds}).waitFor({timeout: 45000});
      await input.fill(turn);
      await page.getByRole("button", {name: "Отправить", exact: true}).click();
@@ -78,8 +79,15 @@ const cfg=Object.fromEntries(fs.readFileSync(accessFile,"utf8").replace(/^\uFEFF
    const farewell=lines.filter(line=>line.startsWith("Дед Мороз")).at(-1) || "";
    const duration=(Date.now()-started)/1000;
    console.log("Call ended after",Math.round((Date.now()-started)/1000),"seconds");
-   assert(duration>=110 && duration<=145, "logged length "+duration);
-   assert(/с наступающим|с новым годом|до свидания|до встречи/i.test(farewell) && /Саш/i.test(farewell), farewell);
+   assert(duration>=112 && duration<=190, "logged length "+duration);
+   assert(/до новой встречи|до скорой встречи|до свидания/i.test(farewell), farewell);
+   const lastQuestion = lines.findLastIndex(line => /^Вы/.test(line) && /как называется город/i.test(line));
+   assert(lastQuestion >= 0);
+   assert(lines.slice(lastQuestion + 1).some(line => /^Дед Мороз/.test(line) && /велик(?:ом|ий) устюг/i.test(line)),
+     "Last question should receive a complete answer before hangup");
+   const nameMentions = lines.filter(line => /^Дед Мороз/.test(line) && /(?:Саш[аиеу]|Александр)/i.test(line));
+   assert(nameMentions.length <= 2, "Too many replies with the caller's name");
+   console.log("Last question answered, name used sparingly, audible farewell completed");
  }
  assert(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes("sk-fish-"));
  const anonymous=await context.request.get(site+"/admin/calls"); assert.equal(anonymous.status(),401);
@@ -93,5 +101,14 @@ const cfg=Object.fromEntries(fs.readFileSync(accessFile,"utf8").replace(/^\uFEFF
  }
  assert(saved,"test transcripts in admin JSONL");
  console.log("Admin JSONL and protected access OK");
+ await page.reload();
+ const recalled = page.waitForResponse(r => r.url().endsWith("/session") && r.request().method()==="POST");
+ await page.getByRole("button", {name:"Позвонить Деду Морозу", exact:true}).click();
+ assert.equal((await recalled).status(), 200);
+ await page.getByRole("button", {name:"Настройки", exact:true}).click();
+ await page.getByText("Текст разговора", {exact:true}).click();
+ await page.getByRole("region", {name:"Расшифровка"}).getByText(/отсюда уже звонили/i).waitFor();
+ await page.getByRole("button", {name:"Положить трубку", exact:true}).click();
+ console.log("Returning browser recognized after reload without enabling journal again");
  } finally {await browser.close();}
 })().catch(err=>{console.error(String(err).replace(/sk-fish-[A-Za-z0-9_-]+/g,"[redacted]"));process.exitCode=1;});
