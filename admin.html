@@ -33,6 +33,11 @@ article { padding:1rem; background:#0d3027; border:1px solid var(--line); border
 article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
 .turn { display:grid; gap:.12rem; margin-top:.6rem; padding:.48rem .7rem; border-inline-start:2px solid #668c74; background:#ffffff0b; border-radius:.4rem; }
 .turn strong { color:var(--gold); font-size:.82rem; }
+.balances:not([hidden]) { display:grid; gap:.4rem; margin:.9rem 0; }
+.balances > div { display:grid; grid-template-columns:1fr auto; gap:.5rem; padding:.45rem 0; border-bottom:1px solid var(--line); }
+.balances dd { margin:0; text-align:right; font-weight:700; font-variant-numeric:tabular-nums; }
+#balance-warning { color:#ffe09a; }
+.balance-links { display:flex; flex-wrap:wrap; gap:.45rem 1rem; font-size:.88rem; }
 @media (min-width:40rem) { .grid { grid-template-columns:1fr 1fr; align-items:start; } }
 @media (min-width:52rem) { .journal-actions { grid-template-columns:1fr 1fr; } }
 </style>
@@ -54,12 +59,25 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
     </form>
   </section>
   <section class="panel" aria-labelledby="fish-title">
-    <h2 id="fish-title">Подключение Fish Audio</h2>
+    <h2 id="fish-title">Баланс Fish Audio</h2>
+    <dl id="balance-values" class="balances" hidden>
+      <div><dt>Кредиты команды</dt><dd id="wallet-credit">—</dd></div>
+      <div><dt>Остаток лимита ключа</dt><dd id="key-credit">—</dd></div>
+    </dl>
+    <p id="balance-warning" hidden></p>
+    <p id="balance-status" role="status">Введите пароль администратора и обновите баланс.</p>
+    <div class="actions"><button id="balance-refresh" type="button">Обновить баланс</button></div>
+    <p class="balance-links">
+      <a href="https://fish.audio/app/agents/billing" target="_blank" rel="noopener noreferrer">Пробный баланс звонков ↗</a>
+      <a href="https://fish.audio/app/api-keys/" target="_blank" rel="noopener noreferrer">Ключи Fish Audio ↗</a>
+    </p>
+    <details class="actions"><summary>Подключение ключа</summary>
     <form id="fish-form">
       <label for="fish">API-ключ Fish Audio</label>
       <input id="fish" type="password" autocomplete="off" spellcheck="false" required>
       <div class="actions"><button id="connect" type="submit">Проверить и подключить</button></div>
     </form>
+    </details>
   </section>
 </div>
 <p id="status" role="status"></p>
@@ -74,6 +92,68 @@ async function request(path, options={}) {
   if(!response.ok){const result=await response.json();throw Error(result.error||"Ошибка "+response.status);}
   return response;
 }
+const usd = new Intl.NumberFormat("ru-RU", {style:"currency", currency:"USD", maximumFractionDigits:4});
+function dollars(value) {
+  return value == null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
+}
+let balanceWatch = false;
+const balanceStatus = byId("balance-status");
+const balanceButton = byId("balance-refresh");
+async function refreshBalance(manual = false) {
+  const admin = byId("admin");
+  if (balanceButton.disabled || (!manual && !balanceWatch)) return;
+  if (!admin.value.trim()) {
+    if (manual) { admin.reportValidity(); admin.focus(); }
+    return;
+  }
+  balanceButton.disabled = true;
+  if (manual) balanceStatus.textContent = "Проверяю баланс…";
+  const password = admin.value;
+  try {
+    const data = await (await request("/balance")).json();
+    if (admin.value !== password) return;
+    const available = dollars(data.wallet?.available);
+    const limit = dollars(data.limit);
+    const remaining = dollars(data.remaining);
+    byId("wallet-credit").textContent = available !== null ? usd.format(available) :
+      data.wallet_status === "needs_permission" ? "Нужно право billing:read" : "Нет данных";
+    byId("key-credit").textContent = remaining !== null ?
+      usd.format(remaining) + (limit !== null ? " из " + usd.format(limit) : "") :
+      limit === null ? "Лимит не задан" : "Нет данных";
+    const warnings = [];
+    if (available !== null && available <= 0) warnings.push("Кредиты команды закончились.");
+    else if (available !== null && (available <= 1 || data.wallet?.status === "low")) warnings.push("Кредитов команды осталось мало.");
+    if (data.exceeded || (remaining !== null && remaining <= 0)) warnings.push("Лимит ключа исчерпан.");
+    else if (remaining !== null && remaining <= .2) warnings.push("До лимита ключа осталось мало.");
+    const warning = byId("balance-warning");
+    warning.textContent = warnings.join(" ");
+    warning.hidden = warnings.length === 0;
+    byId("balance-values").hidden = false;
+    balanceWatch = true;
+    balanceStatus.textContent = "Проверено в " + new Date(data.checked_at * 1000).toLocaleTimeString("ru-RU") +
+      ". Обновляется раз в минуту, пока открыта вкладка.";
+  } catch (error) {
+    if (admin.value === password) {
+      balanceWatch = false;
+      byId("balance-values").hidden = true;
+      byId("balance-warning").hidden = true;
+      balanceStatus.textContent = error.message;
+    }
+  } finally {
+    balanceButton.disabled = false;
+  }
+}
+balanceButton.addEventListener("click", () => void refreshBalance(true));
+byId("admin").addEventListener("input", () => {
+  balanceWatch = false;
+  byId("balance-values").hidden = true;
+  byId("balance-warning").hidden = true;
+  balanceStatus.textContent = "Введите пароль администратора и обновите баланс.";
+});
+window.setInterval(() => {
+  if (document.visibilityState === "visible") void refreshBalance();
+}, 60000);
+
 function action(id, fn, form) {
   const button = byId(id);
   const target = form ? byId(form) : button;
@@ -127,6 +207,7 @@ action("connect",async()=>{
   field.value="";
   if(!key)throw Error("Введите ключ Fish Audio.");
   await request("/credential",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key})});
+  void refreshBalance(true);
   return "Ключ подключён. Можно звонить.";
 }, "fish-form");
 </script>

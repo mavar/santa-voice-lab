@@ -10,6 +10,7 @@ import re
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urlencode
 import webbrowser
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -154,6 +155,52 @@ def create_app(key, profiles):
     @app.get("/admin")
     def admin_page():
         return FileResponse(ROOT / "admin.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/admin/balance")
+    def admin_balance(request: Request):
+        if not admin(request):
+            return error_response(401, "Введите пароль администратора.")
+        current_key = key
+        if not current_key:
+            return error_response(409, "Сначала подключите ключ Fish Audio.")
+
+        try:
+            info = fish_request(current_key, "/apikey/self")
+        except urllib.error.HTTPError as error:
+            status = error.code
+            error.close()
+            if status in {401, 403}:
+                return error_response(502, "Fish Audio отклонил подключённый ключ.")
+            return error_response(502, "Fish Audio не вернул данные ключа.")
+        except (OSError, ValueError):
+            return error_response(502, "Fish Audio не вернул данные ключа.")
+
+        wallet = None
+        wallet_status = "unavailable"
+        team_id = info.get("team_id")
+        query = urlencode({"team_id": team_id}) if team_id else ""
+        try:
+            credit = fish_request(current_key, "/wallet/self/api-credit" + ("?" + query if query else ""))
+            available = credit.get("available_credit")
+            if available is not None:
+                wallet = {"available": available, "status": credit.get("balance_status")}
+                wallet_status = "ok"
+        except urllib.error.HTTPError as error:
+            if error.code == 403:
+                wallet_status = "needs_permission"
+            error.close()
+        except (OSError, ValueError):
+            pass
+
+        return JSONResponse({
+            "wallet": wallet,
+            "wallet_status": wallet_status,
+            "limit": info.get("spend_limit_usd"),
+            "spent": info.get("spend_current_usd"),
+            "remaining": info.get("spend_remaining_usd"),
+            "exceeded": info.get("spend_limit_exceeded") is True,
+            "checked_at": int(time.time()),
+        }, headers={"Cache-Control": "no-store"})
 
     @app.get("/admin/calls")
     def admin_calls(request: Request, before: int | None = None):
