@@ -25,7 +25,6 @@ class Journal:
             db.execute("""CREATE TABLE IF NOT EXISTS calls
                 (id TEXT PRIMARY KEY, created INTEGER NOT NULL, model TEXT NOT NULL,
                  visitor TEXT, transcript TEXT NOT NULL)""")
-            db.execute("CREATE INDEX IF NOT EXISTS calls_visitor ON calls(visitor, created)")
             db.execute("DELETE FROM calls WHERE created < ?", (int(time.time()) - RETENTION,))
             db.commit()
         self.thread = threading.Thread(target=self.write, name="santa-journal", daemon=True)
@@ -36,14 +35,6 @@ class Journal:
 
     def visitor(self, identity):
         return hashlib.sha256(identity.encode()).hexdigest() if identity else None
-
-    def last_visit(self, identity):
-        if not identity:
-            return None
-        with closing(self.connect()) as db:
-            result = db.execute("SELECT max(created) FROM calls WHERE visitor=? AND created>=?",
-                                (identity, int(time.time()) - RETENTION)).fetchone()
-        return result[0]
 
     def issue(self, model, visitor):
         call_id = secrets.token_hex(16)
@@ -113,15 +104,15 @@ class Journal:
         with closing(self.connect()) as db:
             db.row_factory = sqlite3.Row
             after = int(time.time()) - RETENTION
-            rows = db.execute("""SELECT id, created, model, transcript FROM calls
+            rows = db.execute("""SELECT id, created, model, substr(visitor,1,16) AS browser_ref, transcript FROM calls
                 WHERE created>=? AND (? IS NULL OR created<?)
                 ORDER BY created DESC,id DESC LIMIT ?""", (after, before, before, limit))
             return [{**dict(row), "transcript": json.loads(row["transcript"])} for row in rows]
 
     def stream(self):
         with closing(self.connect()) as db:
-            rows = db.execute("SELECT id,created,model,transcript FROM calls WHERE created>=? ORDER BY created",
+            rows = db.execute("SELECT id,created,model,substr(visitor,1,16),transcript FROM calls WHERE created>=? ORDER BY created",
                               (int(time.time()) - RETENTION,))
-            for call_id, created, model, raw in rows:
+            for call_id, created, model, browser_ref, raw in rows:
                 yield json.dumps({"id": call_id, "created": created, "model": model,
-                                  "transcript": json.loads(raw)}, ensure_ascii=False) + "\n"
+                                  "browser_ref": browser_ref, "transcript": json.loads(raw)}, ensure_ascii=False) + "\n"

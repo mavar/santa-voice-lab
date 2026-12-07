@@ -95,6 +95,11 @@ action("show", async () => {
     const title=document.createElement("h3");
     title.textContent=new Date(call.created*1000).toLocaleString("ru-RU")+" · "+call.model;
     article.append(title);
+    if (call.browser_ref) {
+      const browser = document.createElement("small");
+      browser.textContent = "Метка браузера: " + call.browser_ref;
+      article.append(browser);
+    }
     call.transcript.forEach(row => {
       const turn = document.createElement("p");
       const speaker = document.createElement("strong");

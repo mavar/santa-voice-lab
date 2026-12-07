@@ -4,17 +4,20 @@ import { AgentSession } from "@fishaudio/agent-client";
 import { Phone, PhoneOff, SlidersHorizontal, Snowflake } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
+import { CallSounds } from "./call-sounds";
 
 const base = process.env.NEXT_PUBLIC_SANTA_BASE_PATH || "";
 const finishSignal = "[ВРЕМЯ ЗАВЕРШАТЬ]";
 const firstVoice = { id: "a8b41c9402d1411d832af0e080c8804f", title: "Мудрый Рассказчик", number: 1 };
 const previousStartPrompt = "Дед Мороз, веди тёплый новогодний разговор. Узнай, как обращаться к гостю, скажи добрые слова или достоверный факт об имени, спроси о зимнем занятии или мечте. Один вопрос за раз, подарков не обещай. По сигналу [ВРЕМЯ ЗАВЕРШАТЬ] коротко попрощайся по имени, с доброй шуткой и поздравлением.";
-const startPrompt = "Говори спокойно и тепло. Назови гостя по имени при знакомстве, дальше обращайся по имени редко. Перед прощанием полностью ответь на последний вопрос и мягко пригласи созвониться ещё.";
+const calmStartPrompt = "Говори спокойно и тепло. Назови гостя по имени при знакомстве, дальше обращайся по имени редко. Перед прощанием полностью ответь на последний вопрос и мягко пригласи созвониться ещё.";
+const startPrompt = "Говори по-дружески, как дедушка с внуком. Подхватывай деталь из ответа, спроси о мечте и дождись, пока собеседник договорит. В финале сначала ответь, затем тепло попрощайся.";
 const closingPhrase = /(?:до новой встречи|до скорой встречи|до свидания)[.!…\s]*$/i;
 const goodbyeAfterSeconds = 112;
-const callLimitSeconds = 185;
-const quietLevel = .035;
-const naturalPauseMs = 1000;
+const callLimitSeconds = 230;
+const quietLevel = .016;
+const naturalPauseMs = 2200;
+const farewellTailMs = 3200;
 
 function spokenText(text: string) {
   return text.replace(/\[(?:calm|soft tone|break|gentle breath)\]|<\/?(?:emphasis|soft)>/gi, "").trim();
@@ -25,7 +28,25 @@ const modeLabels = { listening: "Дед Мороз слушает", thinking: "�
 const inputClass = "mt-2 min-h-12 w-full rounded-xl border border-snow/25 bg-forest-950 px-3 py-2 text-snow";
 type Voice = typeof firstVoice;
 type Model = keyof typeof modelLabels;
-type Call = { abort: AbortController; session?: AgentSession; timer?: number; finalId?: string; agentId?: string; agentTurn?: number; pending?: { time: number; previous?: string }; ticket?: string; logged?: Map<string, { role: string; text: string }>; closingAt?: number; closeAttempts: number; lastActivity: number; farewell: boolean; closingAudio: boolean; userTurn: number; closingTurn?: number };
+type Call = {
+  abort: AbortController;
+  session?: AgentSession;
+  timer?: number;
+  finalId?: string;
+  agentId?: string;
+  completedAgentId?: string;
+  agentTurn?: number;
+  repliedTo: number;
+  userTurn: number;
+  callerSpeaking: boolean;
+  pending?: { time: number; previous?: string };
+  ticket?: string;
+  logged: Map<string, { role: string; text: string }>;
+  lastActivity: number;
+  closeAttempts: number;
+  closing?: { turn: number; audio: boolean };
+  farewell?: { at: number; turn: number };
+};
 type Line = { speaker: string; text: string };
 type Preferences = { voices: Voice[]; voice: string; model: Model; prompt: string; nextVoice: number; fast: boolean };
 const defaults: Preferences = { voices: [firstVoice], voice: firstVoice.id, model: "s3-pro", prompt: startPrompt, nextVoice: 2, fast: false };
@@ -34,7 +55,7 @@ function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem("santa-preferences-v1") ?? "null");
     if (saved && Array.isArray(saved.voices)) {
-      return { ...defaults, ...saved, prompt: saved.prompt === previousStartPrompt ? startPrompt : (saved.prompt ?? startPrompt) };
+      return { ...defaults, ...saved, prompt: [previousStartPrompt, calmStartPrompt].includes(saved.prompt) ? startPrompt : (saved.prompt ?? startPrompt) };
     }
   } catch { /* Start with the published baseline. */ }
   return defaults;
@@ -64,7 +85,7 @@ export default function Santa() {
   const keyInput = useRef<HTMLInputElement>(null);
   const [keyReady, setKeyReady] = useState<boolean | null>(null);
   const [models, setModels] = useState<Model[]>(["s3-pro"]);
-  const [phase, setPhase] = useState<"idle" | "joining" | "live">("idle");
+  const [phase, setPhase] = useState<"idle" | "joining" | "live" | "ending">("idle");
   const [status, setStatus] = useState("Дед Мороз ждёт звонка");
   const [lines, setLines] = useState<Record<string, Line>>({});
   const [seconds, setSeconds] = useState(0);
@@ -77,6 +98,8 @@ export default function Santa() {
   const [mic, setMic] = useState("");
   const [speaker, setSpeaker] = useState("");
   const active = useRef<Call | undefined>(undefined);
+  const sounds = useRef<CallSounds | null>(null);
+  const endingTimer = useRef<number | undefined>(undefined);
   const selectedVoice = prefs.voices.find(voice => voice.id === prefs.voice) ?? firstVoice;
 
   useEffect(() => {
@@ -89,6 +112,8 @@ export default function Santa() {
       setCanJournal(Boolean(data.journal));
     }).catch(() => setStatus("Локальный сервер недоступен. Перезапустите Santa."));
     function leave() {
+      sounds.current?.dispose();
+      window.clearTimeout(endingTimer.current);
       const current = active.current;
       if (!current) return;
       active.current = undefined;
@@ -130,12 +155,14 @@ export default function Santa() {
     }
   }
 
-  async function sendText() {
-    const current = active.current?.session;
+  function sendText() {
+    const call = active.current;
     const value = textTurn.trim();
-    if (!current || !value) return;
+    if (!call?.session || !value) return;
+    call.lastActivity = performance.now();
+    call.farewell = undefined;
     try {
-      await current.sendUserMessage(value, { audio: true });
+      call.session.sendUserMessage(value, { audio: true });
       setTextTurn("");
     } catch { setStatus("Не удалось отправить сообщение."); }
   }
@@ -187,20 +214,32 @@ export default function Santa() {
     saveJournal(call);
     call.abort.abort();
     window.clearInterval(call.timer);
+    sounds.current?.stopDial();
     setVolume(0);
-    setPhase("idle");
-    setStatus(message);
+
+    if (call.session) {
+      setPhase("ending");
+      setStatus("Звонок завершается…");
+      sounds.current?.hangup();
+      endingTimer.current = window.setTimeout(() => {
+        setPhase("idle");
+        setStatus(message);
+      }, 1200);
+    } else {
+      setPhase("idle");
+      setStatus(message);
+    }
   }
 
   function end() {
     const call = active.current;
     if (!call) return;
+    void call.session?.end().catch(() => undefined);
     finish(call, "Разговор завершён");
-    void call.session?.end().catch(() => setStatus("Соединение прервано"));
   }
 
   async function start() {
-    if (active.current || keyReady === null) return;
+    if (active.current || phase !== "idle" || keyReady === null) return;
     if (!keyReady) {
       setKeyTab(true);
       setSettings(true);
@@ -214,16 +253,18 @@ export default function Santa() {
     }
     const call: Call = {
       abort: new AbortController(), logged: new Map(), closeAttempts: 0,
-      lastActivity: performance.now(), farewell: false, closingAudio: false, userTurn: 0,
+      lastActivity: performance.now(), userTurn: 0, repliedTo: 0, callerSpeaking: false,
     };
     let visitor = "";
-    if (remember) {
+    if (canJournal && saveCall && remember) {
       try {
         visitor = localStorage.getItem("santa-return-v1") || crypto.randomUUID();
         localStorage.setItem("santa-return-v1", visitor);
       } catch {}
     }
     active.current = call;
+    sounds.current ??= new CallSounds();
+    sounds.current.dial();
     setPhase("joining");
     setStatus("Звоним Деду Морозу…");
     setLines({});
@@ -258,10 +299,11 @@ export default function Santa() {
             if (active.current !== call || !text.trim() || text.trim() === finishSignal) return;
             line("Вы", segmentId, text);
             call.lastActivity = performance.now();
+            call.callerSpeaking = !final;
+            call.farewell = undefined;
             if (final && call.finalId !== segmentId) {
               call.finalId = segmentId;
               call.userTurn++;
-              call.farewell = false;
               call.logged?.set("u:"+segmentId,{role:"caller",text:text.slice(0,500)});
               call.pending = { time: call.lastActivity, previous: call.agentId };
             }
@@ -282,16 +324,19 @@ export default function Santa() {
             const spoken = spokenText(text);
             line("Дед Мороз", segmentId, spoken);
             call.lastActivity = performance.now();
-            if (spoken) call.logged?.set("a:"+segmentId,{role:"santa",text:spoken.slice(0,500)});
-            if (call.closingAt !== undefined && closingPhrase.test(spoken) &&
-                (call.agentId !== segmentId || call.agentTurn === call.userTurn)) {
-              call.farewell = true;
-              call.closingTurn = call.userTurn;
+            if (spoken) call.logged.set("a:"+segmentId,{role:"santa",text:spoken.slice(0,500)});
+            const turn = call.agentId === segmentId ? (call.agentTurn ?? call.userTurn) : call.userTurn;
+            call.agentId = segmentId;
+            call.completedAgentId = segmentId;
+            call.repliedTo = turn;
+            if (call.closing && closingPhrase.test(spoken) && turn === call.userTurn) {
+              call.farewell = { at: call.lastActivity, turn };
             }
           },
         },
       });
       if (active.current !== call) { await session.end(); return; }
+      sounds.current?.stopDial();
       call.session = session;
       setPhase("live");
       setStatus(modeLabels[session.mode] || "На связи");
@@ -304,29 +349,31 @@ export default function Santa() {
         setSeconds(elapsed);
         setVolume(Math.min(1, Math.max(input, output) * 4));
 
-        if (output > quietLevel && call.closingAt !== undefined) call.closingAudio = true;
-        if (input > quietLevel || output > quietLevel || session.mode !== "listening") {
-          call.lastActivity = now;
-        }
-        const quiet = now - call.lastActivity >= naturalPauseMs;
+        const audioActive = input > quietLevel || output > quietLevel;
+        if (audioActive || session.mode !== "listening") call.lastActivity = now;
+        if (call.closing && output > quietLevel) call.closing.audio = true;
 
-        if (quiet && call.farewell && call.closingAudio) {
+        const idleFor = now - call.lastActivity;
+        const safePause = !call.callerSpeaking && idleFor >= naturalPauseMs &&
+          call.repliedTo === call.userTurn && call.agentId === call.completedAgentId;
+
+        if (safePause && call.farewell?.turn === call.userTurn && call.closing?.audio &&
+            now - call.farewell.at >= farewellTailMs && idleFor >= farewellTailMs) {
           end();
           return;
         }
-        const closeTimedOut = call.closingAt !== undefined &&
-          now - call.lastActivity >= (call.closingTurn === call.userTurn ? 12000 : 2600);
-        if (elapsed >= goodbyeAfterSeconds && quiet && call.closeAttempts < 3 &&
-            (call.closingAt === undefined || closeTimedOut)) {
-          call.closingAt = now;
-          call.closingTurn = call.userTurn;
+
+        const canRequestFarewell = !call.closing ||
+          (call.closing.turn !== call.userTurn && !call.farewell) ||
+          (idleFor >= 22000 && !call.farewell);
+        if (elapsed >= goodbyeAfterSeconds && safePause && call.closeAttempts < 3 && canRequestFarewell) {
+          call.closing = { turn: call.userTurn, audio: false };
           call.closeAttempts++;
-          call.closingAudio = false;
-          call.farewell = false;
           call.lastActivity = now;
           try { session.sendUserMessage(finishSignal, { audio: true }); } catch {}
         }
-        if (elapsed >= callLimitSeconds) end();
+        // The safety limit may end an idle call, but never interrupts a live reply.
+        if (elapsed >= callLimitSeconds && safePause && idleFor >= 7000) end();
       }, 100);
     } catch (error) {
       const message = error instanceof DOMException && error.name === "NotAllowedError"
@@ -336,7 +383,7 @@ export default function Santa() {
     }
   }
 
-  const busy = phase === "joining" || phase === "live";
+  const busy = phase !== "idle";
   return (
     <main className="mx-auto flex min-h-svh max-w-lg flex-col px-4 pb-8 pt-5 sm:px-7">
       <header className="flex items-center justify-between gap-2 pb-4">
@@ -358,15 +405,15 @@ export default function Santa() {
           <p className={phase === "joining" ? "sr-only" : "mt-2 min-h-5 text-sm text-snow/85"} role="status">{status}</p>
           <div className="mt-5">
             <button type="button" className="call-button" data-phase={phase}
-              aria-label={phase === "idle" ? "Позвонить Деду Морозу" : "Положить трубку"}
-              disabled={keyReady === null} onClick={busy ? end : start}>
+              aria-label={phase === "idle" ? "Позвонить Деду Морозу" : phase === "ending" ? "Завершение звонка" : "Положить трубку"}
+              disabled={keyReady === null || phase === "ending"} onClick={busy ? end : start}>
               <span className="call-dial" aria-hidden="true">
                 {phase === "joining" && <span className="call-ring"><Snowflake size={13} /></span>}
-                {phase === "live" ? <PhoneOff size={27} /> : <Phone size={27} />}
+                {(phase === "live" || phase === "ending") ? <PhoneOff size={27} /> : <Phone size={27} />}
               </span>
               <span className="call-caption">
-                <strong>{phase === "idle" ? "Позвонить Деду Морозу" : phase === "joining" ? "Идёт дозвон…" : "Дед Мороз на связи"}</strong>
-                {busy && <small>Нажми, чтобы положить трубку</small>}
+                <strong>{phase === "idle" ? "Позвонить Деду Морозу" : phase === "joining" ? "Идёт дозвон…" : phase === "ending" ? "Связь завершена" : "Дед Мороз на связи"}</strong>
+                {(phase === "joining" || phase === "live") && <small>Нажми, чтобы положить трубку</small>}
               </span>
               {phase === "live" && <span data-testid="call-wave" className="call-wave" aria-hidden="true">
                 {[.38, .68, 1, .55, .82].map((weight, i) => <i key={i} style={{height: 5 + volume * weight * 26 + "px"}} />)}
@@ -401,7 +448,7 @@ export default function Santa() {
           </div>
           {canJournal && <details>
             <summary className="cursor-pointer">Журнал и память</summary>
-            <p className="mt-2 text-sm text-snow/85">Fish Audio обрабатывает речь и хранит расшифровку. У нас можно отдельно сохранить текст в закрытом журнале на 30 дней.</p>
+            <p className="mt-2 text-sm text-snow/85">Fish Audio обрабатывает речь и хранит расшифровку. У нас можно отдельно сохранить текст в закрытом журнале на 30 дней. Метка помогает сгруппировать звонки с одного браузера.</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" aria-pressed={saveCall} className="border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
                 onClick={() => setSaveCall(!saveCall)}>Сохранить текст звонка · {saveCall ? "вкл." : "выкл."}</Button>
@@ -411,12 +458,12 @@ export default function Santa() {
                     try { localStorage.removeItem("santa-return-v1"); } catch {}
                   }
                   setRemember(!remember);
-                }}>Помнить этот браузер · {remember ? "вкл." : "выкл."}</Button>}
+                }}>Добавлять метку браузера в журнал · {remember ? "вкл." : "выкл."}</Button>}
               <Button type="button" className="border border-snow/30" onClick={() => {
                 try { localStorage.removeItem("santa-return-v1"); } catch {}
                 setRemember(false);
-                setStatus("Память этого браузера очищена");
-              }}>Забыть этот браузер</Button>
+                setStatus("Метка браузера сброшена");
+              }}>Сбросить метку браузера</Button>
             </div>
           </details>}
           <details><summary className="cursor-pointer">Микрофон и звук</summary>
