@@ -1,0 +1,11 @@
+# Scope the index to the active Santa code.
+/*
+!/app/
+!/app/**
+!/components/
+!/components/**
+!/deploy/
+!/deploy/**
+!/app.py
+!/journal.py
+!/next.config.ts

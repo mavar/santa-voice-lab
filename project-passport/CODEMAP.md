@@ -1,19 +1,12 @@
 # Карта кода
 
-- Start-Santa-Lab.cmd — вход Windows.
-- app.py — HTTP loopback, проверка локального Origin и выдача токена на одну сессию.
-- web/index.html — интерфейс, web/main.js — обработчики официального Web SDK и метрика.
-- web/client.js — подготовленный бандл, обновляется npm run build.
-- fish_benchmark.py — бенчмарк HTTPS и REST PCM.
+Для связей между несколькими частями проекта используйте `graphify query "session call settings admin journal" --budget 400` из корня. Индекс `graphify-out/graph.json` создаётся локально командой `graphify update .`. Граф помогает выбрать файлы для точечной проверки.
 
-## Интерфейс Windows
-
-Корень Next.js — app/, компоненты — components/ui/, шлюз — app.py. Сборка экспортируется в out/. fish-profiles.json связывает модели с приватными агентами. Старый статический интерфейс web/ сохранён в предыдущем Git-коммите.
-
-## v2
-
-- `app/page.tsx` — экран звонка, настройки, SDK, индикатор голоса и таймер разговора.
-- `app.py` — API звонка, маршрут администратора, ключ Fish Audio и проверка кода приглашения.
-- `journal.py` — очередь SQLite WAL, журнал, выгрузка и время предыдущего звонка.
-- `admin.html` — управление ключом и доступ к журналу.
-- `deploy/Publish-Ru.ps1` и `deploy/install-ru.sh` — сборка и выкладка рядом с первой версией.
+- `Start-Santa-Lab.cmd` — локальный запуск Windows.
+- `app/page.tsx` — экран звонка, настройки пользователя и завершение разговора.
+- `app/call-sounds.ts` — гудки дозвона и отбоя.
+- `app.py` — токен голосовой сессии, защищённые настройки таймера, баланс и ключ Fish Audio.
+- `fish-profiles.json` — базовые привязки приватных профилей Fish Audio.
+- `journal.py` — SQLite WAL, очередь записи, журнал и выгрузка.
+- `admin.html` — пароль администратора, настройки таймера, баланс, журнал и подключение ключа.
+- `deploy/Publish-Ru.ps1`, `deploy/install-ru.sh` и `deploy/Smoke-Ru.cjs` — выкладка и проверка сайта.

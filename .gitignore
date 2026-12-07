@@ -11,3 +11,5 @@ node_modules/
 .next/
 out/
 *.tsbuildinfo
+
+graphify-out/
