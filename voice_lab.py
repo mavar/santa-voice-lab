@@ -34,6 +34,14 @@ class VoiceLab:
                     value INTEGER NOT NULL CHECK(value IN (-1, 1)),
                     PRIMARY KEY(voice, voter)
                 );
+                CREATE TABLE IF NOT EXISTS sample_votes (
+                    version TEXT NOT NULL,
+                    voice INTEGER NOT NULL REFERENCES voices(number),
+                    model TEXT NOT NULL,
+                    voter TEXT NOT NULL,
+                    value INTEGER NOT NULL CHECK(value IN (-1, 1)),
+                    PRIMARY KEY(version, voice, model, voter)
+                );
                 CREATE TABLE IF NOT EXISTS selected (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     voice INTEGER NOT NULL REFERENCES voices(number),
@@ -69,13 +77,24 @@ class VoiceLab:
                   FROM votes GROUP BY voice
             """, (voter,))
             votes = {row["voice"]: dict(row) for row in rows}
+            rows = db.execute("""
+                SELECT voice, model, SUM(value=1) AS likes, SUM(value=-1) AS dislikes,
+                       COALESCE(MAX(CASE WHEN voter=? THEN value END),0) AS voted
+                  FROM sample_votes WHERE version=? GROUP BY voice,model
+            """, (voter, SAMPLE_VERSION))
+            sample_votes = {(row["voice"], row["model"]): dict(row) for row in rows}
         voices = []
         for voice in self.entries():
             number = voice["number"]
             rating = votes.get(number, {"likes": 0, "dislikes": 0, "voted": 0})
+            models = [model for model in MODELS if self.clip(number, model).is_file()]
+            samples = {}
+            for model in models:
+                vote = sample_votes.get((number, model), {"likes": 0, "dislikes": 0, "voted": 0})
+                samples[model] = {field: vote[field] for field in ("likes", "dislikes", "voted")}
             voices.append({
                 "number": number, "title": voice["title"],
-                "models": [model for model in MODELS if self.clip(number, model).is_file()],
+                "models": models, "samples": samples,
                 "likes": rating["likes"], "dislikes": rating["dislikes"], "voted": rating["voted"],
             })
         return voices
@@ -90,6 +109,23 @@ class VoiceLab:
                     ON CONFLICT(voice,voter) DO UPDATE SET value=excluded.value
                 """, (number, voter, value))
             row = db.execute("SELECT SUM(value=1),SUM(value=-1) FROM votes WHERE voice=?", (number,)).fetchone()
+            return {"likes": row[0] or 0, "dislikes": row[1] or 0, "voted": value}
+
+    def vote_sample(self, number: int, model: str, voter: str, value: int):
+        with closing(self.connect()) as db, db:
+            if value == 0:
+                db.execute("""
+                    DELETE FROM sample_votes WHERE version=? AND voice=? AND model=? AND voter=?
+                """, (SAMPLE_VERSION, number, model, voter))
+            else:
+                db.execute("""
+                    INSERT INTO sample_votes(version,voice,model,voter,value) VALUES (?,?,?,?,?)
+                    ON CONFLICT(version,voice,model,voter) DO UPDATE SET value=excluded.value
+                """, (SAMPLE_VERSION, number, model, voter, value))
+            row = db.execute("""
+                SELECT SUM(value=1),SUM(value=-1) FROM sample_votes
+                WHERE version=? AND voice=? AND model=?
+            """, (SAMPLE_VERSION, number, model)).fetchone()
             return {"likes": row[0] or 0, "dislikes": row[1] or 0, "voted": value}
 
     def choose(self, number: int | None, model: str):

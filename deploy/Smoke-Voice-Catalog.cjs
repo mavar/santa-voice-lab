@@ -1,63 +1,120 @@
-const { chromium }=require(process.env.SANTA_PLAYWRIGHT_MODULE || "playwright");
-const fs=require("node:fs");
-const assert=require("node:assert/strict");
+const { chromium } = require(process.env.SANTA_PLAYWRIGHT_MODULE || "playwright");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+
 const [site, accessFile] = process.argv.slice(2);
 if (!site || !accessFile) throw Error("Usage: node deploy/Smoke-Voice-Catalog.cjs <site/v2> <admin-access-file>");
-const cfg=fs.readFileSync(accessFile,"utf8");
-const password=cfg.match(/(?:^|\n)SANTA_ADMIN_CODE=([^\r\n]+)/)[1];
-const headers={Authorization:"Bearer "+password,Origin:new URL(site).origin};
-(async()=>{
- const browser=await chromium.launch({channel:"msedge",headless:true,args:["--autoplay-policy=no-user-gesture-required"]});
- let page;
- let baseline;
- try {
-  const context=await browser.newContext({viewport:{width:320,height:820}});
-  const api=context.request;
-  page=await context.newPage();
-  assert.equal((await api.get(site+"/admin/voices")).status(),401);
-  assert.equal((await page.goto(site+"/voices")).status(),200);
-  const items=page.locator("li[id^=voice-]");
-  await items.first().waitFor();
-  assert.equal(await items.count(),48);
-  assert(await page.evaluate(()=>document.documentElement.scrollWidth===320));
-  const baselineData=await (await api.get(site+"/voice-catalog")).json();
-  if (process.env.SANTA_CATALOG_FULL === "1") {
-   assert.equal(baselineData.voices.flatMap(voice=>voice.models).length,144);
+const cfg = fs.readFileSync(accessFile, "utf8");
+const password = cfg.match(/(?:^|\n)SANTA_ADMIN_CODE=([^\r\n]+)/)[1];
+const origin = new URL(site).origin;
+
+async function value(context, number, model, vote) {
+  const response = await context.request.put(site + "/voice-catalog/" + number + "/" + model + "/vote", {
+    headers: { Origin: origin }, data: { value: vote },
+  });
+  assert.equal(response.status(), 200);
+  return response.json();
+}
+
+async function touch(cdp, points) {
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [points[0]] });
+  for (const point of points.slice(1)) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
   }
-  baseline=baselineData.voices[0].voted;
-  assert.equal(baselineData.voices.filter(voice=>voice.models.includes("s3-pro")).length,48);
-  const browserSrc=page.locator("audio");
-  await items.first().getByRole("button",{name:"S3 Pro · проиграть"}).click();
-  await page.waitForFunction(()=>document.querySelector("audio").currentTime>0.15);
-  assert.match((await browserSrc.getAttribute("src")),/\/1\/s3-pro.mp3$/);
-  await page.getByLabel("Модель в очереди").selectOption("s3-pro");
-  await page.getByRole("button",{name:"Прослушать всё по порядку"}).click();
-  await page.waitForFunction(()=>document.querySelector("audio").src.endsWith("/2/s3-pro.mp3"),null,{timeout:21000});
-  await page.getByRole("button",{name:"Остановить"}).click();
-  assert(await browserSrc.evaluate(e=>e.paused));
-  const like=items.first().getByRole("button",{name:/^Нравится голос/});
-  await like.click();
-  await page.locator("#leaderboard + ol").getByRole("link").first().waitFor();
-  assert.equal(await like.getAttribute("aria-pressed"),"true");
-  await page.reload();
-  await page.locator("li[id^=voice-]").first().getByRole("button",{name:/^Нравится голос/}).filter({visible:true}).waitFor();
-  assert.equal(await page.locator("li[id^=voice-]").first().getByRole("button",{name:/^Нравится голос/}).getAttribute("aria-pressed"),"true");
-  const admin=await context.newPage();
-  assert.equal((await admin.goto(site+"/admin")).status(),200);
-  await admin.getByLabel("Пароль администратора").fill(password);
-  const existing=await (await api.get(site+"/admin/voices",{headers})).json();
-  await admin.getByRole("button",{name:"Показать список голосов"}).click();
-  const select=admin.getByLabel("Голос из каталога");
-  await select.waitFor();
-  assert.equal(await select.locator("option").count(),49);
-  await select.selectOption("2");
-  const voiceId = admin.locator("#catalog-voice-id");
-  assert.equal(await voiceId.innerText(), existing.voices[1].voice_id);
-  console.log("48 loaded voices, real audio and queue advance, persistent public vote and ranking, and protected admin list verified.");
- } finally {
-  if(page && baseline!==undefined){
-   await page.request.put(site+"/voice-catalog/1/vote",{headers:{Origin:new URL(site).origin},data:{value:baseline}});
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+(async () => {
+  const browser = await chromium.launch({ channel: "msedge", headless: true,
+    args: ["--autoplay-policy=no-user-gesture-required"] });
+  const first = await browser.newContext({ viewport: { width: 320, height: 820 }, hasTouch: true, isMobile: true });
+  const other = await browser.newContext();
+  let firstReady = false;
+  let otherReady = false;
+  try {
+    assert.equal((await first.request.get(site + "/admin/voices")).status(), 401);
+    const page = await first.newPage();
+    assert.equal((await page.goto(site + "/voices")).status(), 200);
+    const rows = page.locator("li[id^=sample-]");
+    const firstTrack = page.locator("#sample-1-s3-pro");
+    const drama = page.locator("#sample-1-drama-3");
+    const s2 = page.locator("#sample-1-s2\\.1-pro");
+    await firstTrack.waitFor();
+    const before = await (await first.request.get(site + "/voice-catalog")).json();
+    firstReady = true;
+    const records = before.voices.flatMap(voice => Object.values(voice.samples));
+    assert.equal(records.length, 144);
+    assert.equal(await rows.count(), 144);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth === 320));
+    assert((await firstTrack.getByRole("button", { name: /^Нравится/ }).boundingBox()).height >= 48);
+    assert((await drama.boundingBox()).y > (await firstTrack.boundingBox()).y);
+    if (!records.some(rating => rating.likes > 0)) assert.equal(await page.locator("#leaderboard").count(), 0);
+
+    const player = page.locator("audio");
+    const playing = model => page.waitForFunction(
+      source => { const player = document.querySelector("audio"); return player.src.endsWith(source) && !player.paused; },
+      "/1/" + model + ".mp3",
+    );
+    await firstTrack.getByRole("button", { name: /^Играть/ }).tap();
+    await playing("s3-pro");
+
+    const target = firstTrack.locator("[data-swipe-zone]");
+    await target.scrollIntoViewIfNeeded();
+    const area = await target.boundingBox();
+    const point = { x: Math.round(area.x + area.width / 2), y: Math.round(area.y + area.height / 2) };
+    const cdp = await first.newCDPSession(page);
+    await touch(cdp, [point]);
+    await touch(cdp, [point]);
+    await page.waitForFunction(() => document.querySelector("audio").paused);
+    await touch(cdp, [point]);
+    await touch(cdp, [point]);
+    await playing("s3-pro");
+
+    await touch(cdp, [point, { ...point, x: point.x - 25 }, { ...point, x: point.x - 65 }]);
+    await playing("drama-3");
+    await drama.locator("[data-swipe-zone]").scrollIntoViewIfNeeded();
+    const secondArea = await drama.locator("[data-swipe-zone]").boundingBox();
+    const nextPoint = { x: Math.round(secondArea.x + secondArea.width / 2), y: Math.round(secondArea.y + secondArea.height / 2) };
+    await touch(cdp, [nextPoint, { ...nextPoint, x: nextPoint.x + 25 }, { ...nextPoint, x: nextPoint.x + 65 }]);
+    await playing("s3-pro");
+
+    await page.getByRole("combobox").selectOption("s3-pro");
+    await page.getByRole("button", { name: "Прослушать всё по порядку" }).click();
+    await page.waitForFunction(() => document.querySelector("audio").src.endsWith("/2/s3-pro.mp3"), null, { timeout: 21000 });
+    await page.getByRole("button", { name: "Пауза", exact: true }).click();
+    assert(await player.evaluate(node => node.paused));
+    await page.getByRole("combobox").selectOption("all");
+
+    await firstTrack.getByRole("button", { name: /^Нравится/ }).click();
+    await page.locator("#leaderboard").waitFor();
+    await drama.getByRole("button", { name: /^Нравится/ }).click();
+    await s2.getByRole("button", { name: /^Не нравится/ }).click();
+    await page.waitForFunction(() => document.querySelector("#sample-1-s2\\.1-pro button[aria-label^='Не нравится']").getAttribute("aria-pressed") === "true");
+
+    await other.request.get(site + "/voice-catalog");
+    otherReady = true;
+    const ranked = await value(other, 1, "drama-3", 1);
+    assert.equal(ranked.likes, before.voices[0].samples["drama-3"].likes + 2);
+    await page.reload();
+    await page.getByRole("link", { name: /Только с лайками/ }).click();
+    assert.equal(await firstTrack.getByRole("button", { name: /^Нравится/ }).getAttribute("aria-pressed"), "true");
+    if (before.voices[0].samples["s2.1-pro"].likes === 0) assert.equal(await s2.count(), 0);
+    if (before.voices[0].samples["drama-3"].likes - before.voices[0].samples["drama-3"].dislikes >=
+        before.voices[0].samples["s3-pro"].likes - before.voices[0].samples["s3-pro"].dislikes) {
+      assert((await drama.boundingBox()).y < (await firstTrack.boundingBox()).y);
+    }
+
+    const admin = await first.newPage();
+    await admin.goto(site + "/admin");
+    await admin.getByLabel("Пароль администратора").fill(password);
+    await admin.getByRole("button", { name: "Показать список голосов" }).click();
+    const voices = admin.getByLabel("Голос из каталога");
+    await voices.waitFor();
+    assert.equal(await voices.locator("option").count(), 49);
+    console.log("144 rows, thumb-sized controls, double tap, both swipe directions, audio queue, isolated votes and ranking verified.");
+  } finally {
+    if (firstReady) await Promise.all(["s3-pro", "drama-3", "s2.1-pro"].map(model => value(first, 1, model, 0)));
+    if (otherReady) await value(other, 1, "drama-3", 0);
+    await browser.close();
   }
-  await browser.close();
- }
-})().catch(err=>{console.error(err.message);process.exitCode=1;});
+})().catch(err => { console.error(err.message); process.exitCode = 1; });

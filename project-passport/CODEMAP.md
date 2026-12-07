@@ -15,3 +15,5 @@
 - `app/voices/page.tsx` — каталог, единый аудиоплеер, очередь и рейтинг.
 - `voice_lab.py` — каталог, голосование и выбор голоса в SQLite.
 - `generate_voice_samples.py` и `capture_voice_samples.py` — повторяемый синтез и запись образцов.
+
+Каталог записей и жесты — `app/voices/page.tsx`. API каталога — `app.py`. Агрегирование оценок и SQLite — `voice_lab.py`. Проверка каталога на мобильном экране — `deploy/Smoke-Voice-Catalog.cjs`.

@@ -383,6 +383,16 @@ def create_app(key, profiles):
             return error_response(404, "Сначала дождитесь образцов для этого голоса.")
         return JSONResponse(voice_lab.vote(number, identity, options.value), headers={"Cache-Control": "no-store"})
 
+    @app.put("/voice-catalog/{number}/{model}/vote")
+    def audition_sample_vote(number: int, model: str, options: CatalogVote, request: Request):
+        identity = voter(request)
+        if request.headers.get("origin") != ORIGIN or not identity:
+            return error_response(403, "Обновите страницу каталога перед голосованием.")
+        if not voice_lab or number < 1 or model not in MODELS or not voice_lab.clip(number, model).is_file():
+            return error_response(404, "Образец не найден.")
+        return JSONResponse(voice_lab.vote_sample(number, model, identity, options.value),
+                            headers={"Cache-Control": "no-store"})
+
     @app.get("/admin/voices")
     def admin_voices(request: Request):
         if not admin(request):
