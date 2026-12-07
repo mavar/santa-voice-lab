@@ -1,0 +1,17 @@
+{
+  "name": "santavoicelab",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "esbuild web/main.js --bundle --platform=browser --minify --outfile=web/client.js"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "@fishaudio/agent-client": "1.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "private": true
+}

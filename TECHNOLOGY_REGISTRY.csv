@@ -1,0 +1,26 @@
+Название;Категория;Версия;Источник;Результат;Стоимость или лицензия;Дата проверки
+S3 Pro Free;облачный TTS;s3-pro-free;https://fish.audio/blog/fish-audio-s3-pro/;Исторические 6 WAV;$0;2026-12-07
+S3 Pro;облачный TTS / Agents;s3-pro;https://fish.audio/blog/fish-audio-s3-pro/;Ожидает теста;$15/млн UTF-8 байт;2026-12-07
+S2.1 Pro Free;облачный TTS;s2.1-pro-free;https://fish.audio/blog/s2-1-pro-free-api/;Ожидает теста;$0;2026-12-07
+S2.1 Pro;облачный TTS / Agents;s2.1-pro;https://fish.audio/blog/fish-audio-s3-pro/;Ожидает теста;$15/млн UTF-8 байт;2026-12-07
+Drama 3;облачный и локальный TTS;drama-3;https://github.com/fishaudio/fish-speech/releases;Ожидает теста;Сверить тариф;2026-12-07
+S2 Pro;облачный и локальный TTS;s2-pro;https://huggingface.co/fishaudio/s2-pro;Ожидает теста;Research License для весов;2026-12-07
+S2 Pro GGUF Q4/Q6/Q8;локальный TTS;GGUF;https://huggingface.co/subspecs/s2-pro-gguf;Не запускали, 3.4/4.3/5.3 GiB;Research License для весов;2026-12-07
+OpenAudio S1 Mini;локальный TTS;s1-mini;https://huggingface.co/fishaudio/openaudio-s1-mini;Не запускали;Сверить лицензию весов;2026-12-07
+Fish Speech 1.5;локальный TTS;1.5;https://huggingface.co/fishaudio/fish-speech-1.5;Не запускали;Сверить лицензию весов;2026-12-07
+Live 3;Agents full duplex;Live 3;https://docs.fish.audio/agents/build/voice-language;Ожидает приватного звонка;Тариф Agents;2026-12-07
+S1;устаревший облачный TTS;s1;https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech;Не проверено фактическое обслуживание модели;Сверить тариф;2026-12-07
+ElevenLabs;облачный TTS;резерв;https://elevenlabs.io/;После Fish Audio;;2026-12-07
+ElevenAgents;облачные агенты;резерв;https://elevenlabs.io/agents;После Fish Audio;;2026-12-07
+Qwen3-TTS;локальный TTS;кандидат;https://github.com/QwenLM/Qwen3-TTS;Из исходного реестра, в этом этапе не проверялся;;2026-12-07
+VoxCPM2;локальный TTS;кандидат;;Из исходного реестра, в этом этапе не проверялся;;2026-12-07
+OmniVoice;локальный TTS;кандидат;;Исторический контроль Santa #082;;2026-12-07
+MOSS-TTS;локальный TTS;кандидат;;Из исходного реестра;;2026-12-07
+CosyVoice 3;локальный TTS;кандидат;;Из исходного реестра;;2026-12-07
+Chatterbox;локальный TTS;кандидат;;Из исходного реестра;;2026-12-07
+MiniMax;облачный TTS;кандидат;;Из исходного реестра;;2026-12-07
+Cartesia;облачный TTS;кандидат;;Из исходного реестра;;2026-12-07
+LiveKit;медиатранспорт;используется SDK;https://docs.fish.audio/agents/deploy/protocol;Вызов из собственного клиента ожидается;;2026-12-07
+Pipecat;голосовой конвейер;кандидат;;Из исходного реестра;;2026-12-07
+RVC;преобразование голоса;кандидат;;Проект живого оператора;;2026-12-07
+Seed-VC;преобразование голоса;кандидат;;Проект живого оператора;;2026-12-07
