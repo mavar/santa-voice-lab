@@ -1,0 +1,6 @@
+@import "tailwindcss";
+
+@theme { --color-forest-950: #092822; --color-forest-900: #103a31; --color-snow: #f7f4e9; --color-gold: #efc887; }
+body { margin: 0; background: #092822; color: #f7f4e9; font-family: system-ui, sans-serif; }
+input, textarea, select { color-scheme: dark; }
+:focus-visible { outline: 2px solid #efc887; outline-offset: 3px; }

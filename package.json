@@ -2,16 +2,31 @@
   "name": "santavoicelab",
   "version": "1.0.0",
   "scripts": {
-    "build": "esbuild web/main.js --bundle --platform=browser --minify --outfile=web/client.js"
+    "build": "next build --webpack",
+    "dev": "next dev"
   },
   "keywords": [],
   "author": "",
   "type": "commonjs",
   "dependencies": {
-    "@fishaudio/agent-client": "1.2.0"
+    "@base-ui/react": "1.8.0",
+    "@fishaudio/agent-client": "1.2.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.49.0",
+    "next": "16.5.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
   },
   "private": true
 }
