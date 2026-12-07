@@ -447,6 +447,10 @@ def create_app(key, profiles):
             "key_ready": bool(key), "models": list(active_profiles), "hosted": DEPLOYED,
             "journal": journal is not None,
             "voice_catalog": voice_lab is not None,
+            "call_voices": [
+                {"id": voice["voice_id"], "title": voice["title"], "number": voice["number"]}
+                for voice in voice_lab.entries() if voice["available"]
+            ] if voice_lab else [],
             "default_voice": {
                 "number": default_voice["number"], "title": default_voice["title"],
                 "model": default_voice.get("model", "s3-pro"),

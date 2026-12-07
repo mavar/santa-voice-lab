@@ -62,13 +62,19 @@ type Call = {
 };
 type Line = { speaker: string; text: string };
 type Preferences = { voices: Voice[]; voice: string; model: Model; useDefaultModel: boolean; prompt: string; nextVoice: number; fast: boolean };
-const defaults: Preferences = { voices: [firstVoice], voice: firstVoice.id, model: "s3-pro", useDefaultModel: true, prompt: startPrompt, nextVoice: 2, fast: false };
+const preferencesKey = "santa-preferences-v2";
+const defaults: Preferences = { voices: [], voice: "", model: "s3-pro", useDefaultModel: true, prompt: startPrompt, nextVoice: 2, fast: false };
 
 function readPreferences(): Preferences {
   try {
-    const saved = JSON.parse(localStorage.getItem("santa-preferences-v1") ?? "null");
+    const current = localStorage.getItem(preferencesKey);
+    const saved = JSON.parse(current ?? localStorage.getItem("santa-preferences-v1") ?? "null");
     if (saved && Array.isArray(saved.voices)) {
-      return { ...defaults, ...saved, useDefaultModel: saved.useDefaultModel ?? saved.model === defaults.model, prompt: [previousStartPrompt, calmStartPrompt, previousStoryPrompt, previousImprovPrompt].includes(saved.prompt) ? startPrompt : (saved.prompt ?? startPrompt) };
+      const voices = current ? saved.voices : saved.voices.filter((voice: Voice) => voice.id !== firstVoice.id);
+      const voice = !current && saved.voice === firstVoice.id ? "" : (saved.voice ?? "");
+      const builtInPrompt = [previousStartPrompt, calmStartPrompt, previousStoryPrompt, previousImprovPrompt].includes(saved.prompt);
+      return { ...defaults, ...saved, voices, voice, useDefaultModel: saved.useDefaultModel ?? saved.model === defaults.model,
+        prompt: builtInPrompt ? startPrompt : (saved.prompt ?? startPrompt) };
     }
   } catch { /* Start with the published baseline. */ }
   return defaults;
@@ -90,6 +96,7 @@ export default function Santa() {
   const [hosted, setHosted] = useState(Boolean(base));
   const [canJournal, setCanJournal] = useState(false);
   const [hasVoiceCatalog, setHasVoiceCatalog] = useState(Boolean(base));
+  const [catalogVoices, setCatalogVoices] = useState<Voice[]>([]);
   const [defaultVoice, setDefaultVoice] = useState<{number: number; title: string; model: Model} | null>(null);
   const [saveCall, setSaveCall] = useState(false);
   const [remember, setRemember] = useState(false);
@@ -115,7 +122,10 @@ export default function Santa() {
   const active = useRef<Call | undefined>(undefined);
   const sounds = useRef<CallSounds | null>(null);
   const endingTimer = useRef<number | undefined>(undefined);
-  const selectedVoice = prefs.voices.find(voice => voice.id === prefs.voice) ?? firstVoice;
+  const catalogIds = new Set(catalogVoices.map(voice => voice.id));
+  const personalVoices = prefs.voices.filter(voice => !catalogIds.has(voice.id));
+  const selectedPersonal = personalVoices.some(voice => voice.id === prefs.voice);
+  const selectedVoiceId = catalogIds.has(prefs.voice) || selectedPersonal ? prefs.voice : "";
 
   useEffect(() => {
     setPrefs(readPreferences());
@@ -127,6 +137,7 @@ export default function Santa() {
       setCanJournal(Boolean(data.journal));
       setHasVoiceCatalog(Boolean(data.voice_catalog));
       setDefaultVoice(data.default_voice ?? null);
+      setCatalogVoices(data.call_voices ?? []);
     }).catch(() => setStatus("Локальный сервер недоступен. Перезапустите Santa."));
     function leave() {
       sounds.current?.dispose();
@@ -146,7 +157,7 @@ export default function Santa() {
   function save(update: (previous: Preferences) => Preferences) {
     setPrefs(previous => {
       const next = update(previous);
-      try { localStorage.setItem("santa-preferences-v1", JSON.stringify(next)); } catch {}
+      try { localStorage.setItem(preferencesKey, JSON.stringify(next)); } catch {}
       return next;
     });
   }
@@ -186,7 +197,13 @@ export default function Santa() {
   async function addVoice() {
     const id = readVoiceId(voiceInput);
     if (!id) { setVoiceStatus("Введите ID из 32 символов или ссылку на голос Fish Audio."); return; }
-    if (prefs.voices.some(voice => voice.id === id)) { setVoiceStatus("Этот голос уже в списке."); return; }
+    const existing = catalogVoices.find(voice => voice.id === id) ?? prefs.voices.find(voice => voice.id === id);
+    if (existing) {
+      save(previous => ({ ...previous, voice: id }));
+      setVoiceInput("");
+      setVoiceStatus("Выбран голос «" + existing.title + "».");
+      return;
+    }
     setAdding(true);
     setVoiceStatus("Ищу название в Fish Audio…");
     try {
@@ -293,7 +310,7 @@ export default function Santa() {
     try {
       const response = await fetch(base + "/session", { method: "POST", signal: call.abort.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: prefs.model, use_default_model: prefs.useDefaultModel, voice: selectedVoice.id === firstVoice.id ? "" : selectedVoice.id,
+        body: JSON.stringify({ model: prefs.model, use_default_model: prefs.useDefaultModel, voice: selectedVoiceId,
           prompt: prefs.prompt.trim() === startPrompt ? "" : prefs.prompt,
           journal: canJournal && saveCall, visitor, fast: prefs.fast }) });
       const result = await response.json();
@@ -487,21 +504,26 @@ export default function Santa() {
             {hasVoiceCatalog && <option value="default">Как в админке · {modelLabels[defaultVoice?.model ?? "s3-pro"]}</option>}
             {(Object.keys(modelLabels) as Model[]).map(model => <option key={model} value={model} disabled={!models.includes(model)}>{modelLabels[model]}</option>)}
           </select></label>
-          <label>Голос<select className={inputClass} value={prefs.voice} onChange={event => save(p => ({ ...p, voice: event.target.value }))}>
-            {prefs.voices.map(voice => {
-              const display = voice.id === firstVoice.id && defaultVoice ? defaultVoice : voice;
-              return <option key={voice.id} value={voice.id}>
-                {String(display.number).padStart(2, "0") + " · " + display.title + (display === defaultVoice ? " (из админки)" : "")}
-              </option>;
-            })}
-          </select></label>
+          <div>
+            <label htmlFor="call-voice">Голос</label>
+            <select id="call-voice" className={inputClass} value={selectedVoiceId} onChange={event => save(p => ({ ...p, voice: event.target.value }))}>
+              <option value="">{hasVoiceCatalog ? "Как в админке" : "Штатный голос"}</option>
+              {catalogVoices.map(voice => <option key={voice.id} value={voice.id}>
+                {String(voice.number).padStart(2, "0") + " · " + voice.title}
+              </option>)}
+              {personalVoices.map(voice => <option key={voice.id} value={voice.id}>{voice.title}</option>)}
+            </select>
+            {!selectedVoiceId && <p className="mt-1 text-sm text-snow/80">
+              {defaultVoice ? String(defaultVoice.number).padStart(2, "0") + " · " + defaultVoice.title : firstVoice.title}
+            </p>}
+          </div>
           <details>
             <summary className="cursor-pointer">Добавить голос</summary>
             <form onSubmit={event => { event.preventDefault(); void addVoice(); }}>
               <label htmlFor="voice-id">ID или ссылка Fish Audio</label>
               <input id="voice-id" className={inputClass} value={voiceInput} onChange={event => setVoiceInput(event.target.value)} />
               <Button type="submit" disabled={adding} className="mt-2 border border-snow/30">Добавить</Button>
-              {selectedVoice.id !== firstVoice.id && <Button type="button" className="ml-2 border border-snow/30" onClick={() => save(p => ({ ...p, voice: firstVoice.id, voices: p.voices.filter(voice => voice.id !== p.voice) }))}>Убрать выбранный</Button>}
+              {selectedPersonal && <Button type="button" className="ml-2 border border-snow/30" onClick={() => save(p => ({ ...p, voice: "", voices: p.voices.filter(voice => voice.id !== p.voice) }))}>Убрать выбранный</Button>}
               <p role="status" className="mt-1 text-sm text-snow/80">{voiceStatus}</p>
             </form>
           </details>

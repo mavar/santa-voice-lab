@@ -132,10 +132,22 @@ async function touch(cdp, points) {
     await callPage.goto(site + "/");
     await callPage.getByRole("button", { name: "Настройки", exact: true }).click();
     const currentVoice = await (await callPage.request.get(site + "/status")).json();
-    const callChoice = callPage.getByText(
-      String(currentVoice.default_voice.number).padStart(2, "0") + " · " +
-      currentVoice.default_voice.title + " (из админки)", { exact: true });
-    assert.equal(await callChoice.count(), 1);
+    const choice = callPage.locator("#call-voice");
+    const catalogVoices = currentVoice.call_voices;
+    await choice.locator("option").last().waitFor({ state: "attached" });
+    await callPage.waitForFunction(count => document.querySelector("#call-voice").options.length === count + 1,
+      catalogVoices.length);
+    assert.equal(catalogVoices.length, 48);
+    assert.deepEqual(await choice.locator("option").evaluateAll(options => options.map(option => option.value)),
+      ["", ...catalogVoices.map(voice => voice.id)]);
+    assert.equal(new Set(catalogVoices.map(voice => voice.id)).size, 48);
+    assert.equal(await choice.getByRole("option", {name: "27 · Мудрый Рассказчик", exact: true}).count(), 1);
+    const narratorId = catalogVoices.find(voice => voice.number === 27).id;
+    await choice.selectOption(narratorId);
+    await callPage.reload();
+    await callPage.getByRole("button", { name: "Настройки", exact: true }).click();
+    await callPage.waitForFunction(id => document.querySelector("#call-voice").value === id, narratorId);
+    await choice.selectOption("");
     assert(!(await callPage.locator("#voice-id").isVisible()));
     await callPage.getByText("Добавить голос", { exact: true }).click();
     assert(await callPage.locator("#voice-id").isVisible());
