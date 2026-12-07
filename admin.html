@@ -79,6 +79,18 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
     </form>
     </details>
   </section>
+  <section class="panel" aria-labelledby="timer-title">
+    <h2 id="timer-title">Таймер звонка</h2>
+    <p>По истечении времени Дед Мороз заканчивает ответ и начинает прощаться. Новое значение действует со следующего звонка.</p>
+    <form id="timer-form">
+      <label for="call-seconds">Начать прощание через, секунд</label>
+      <input id="call-seconds" type="number" inputmode="numeric" min="15" max="900" step="1" placeholder="120" required>
+      <div class="actions journal-actions">
+        <button id="timer-save" type="submit">Сохранить таймер</button>
+        <button id="timer-load" class="secondary" type="button">Показать текущее время</button>
+      </div>
+    </form>
+  </section>
 </div>
 <p id="status" role="status"></p>
 <section id="calls" aria-label="Разговоры"></section>
@@ -167,6 +179,18 @@ function action(id, fn, form) {
     finally { button.disabled = false; }
   });
 }
+action("timer-load", async () => {
+  const data = await (await request("/call-settings")).json();
+  byId("call-seconds").value = data.call_seconds;
+  return "Дед Мороз начнёт прощаться через " + data.call_seconds + " сек.";
+});
+action("timer-save", async () => {
+  const data = await (await request("/call-settings", {
+    method: "PUT", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({call_seconds: byId("call-seconds").valueAsNumber})
+  })).json();
+  return "Таймер сохранён: " + data.call_seconds + " сек.";
+}, "timer-form");
 action("show", async () => {
   const list=await (await request("/calls")).json();
   byId("calls").replaceChildren();

@@ -50,7 +50,23 @@ input, textarea, select { color-scheme: dark; }
 .call-wave i { display: block; width: 3px; border-radius: 99px; background: #ffe4a0; transition: height 110ms ease-out; }
 @keyframes santa-ring { 0%, 45%, 100% { transform: rotate(0); } 10%, 28% { transform: rotate(-15deg); } 20%, 36% { transform: rotate(15deg); } }
 @keyframes santa-orbit { to { transform: rotate(360deg); } }
+/* A small pulse around the handset leaves the button label steady. */
+.call-button[data-phase="idle"]:not(:disabled) .call-dial::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid #fff4bf;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: santa-invite 2.8s ease-out infinite;
+}
+@keyframes santa-invite {
+  0%, 62% { transform: scale(.93); opacity: 0; }
+  69% { opacity: .8; }
+  91%, 100% { transform: scale(1.19); opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .call-button, .call-wave i { transition: none; }
   .call-button[data-phase="joining"] .call-dial > svg, .call-ring { animation: none; }
+  .call-button[data-phase="idle"]:not(:disabled) .call-dial::after { animation: none; opacity: 0; }
 }

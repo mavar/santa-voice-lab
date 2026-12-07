@@ -7,16 +7,19 @@ import { Button } from "../components/ui/button";
 import { CallSounds } from "./call-sounds";
 
 const base = process.env.NEXT_PUBLIC_SANTA_BASE_PATH || "";
-const finishSignal = "[ВРЕМЯ ЗАВЕРШАТЬ]";
+const inviteSignal = "[ВРЕМЯ ЗАВЕРШАТЬ]";
+const finalWishSignal = "[СКАЖИ ПОСЛЕДНЕЕ ПОЖЕЛАНИЕ]";
+const controlSignals = new Set([inviteSignal, finalWishSignal]);
 const firstVoice = { id: "a8b41c9402d1411d832af0e080c8804f", title: "Мудрый Рассказчик", number: 1 };
 const previousStartPrompt = "Дед Мороз, веди тёплый новогодний разговор. Узнай, как обращаться к гостю, скажи добрые слова или достоверный факт об имени, спроси о зимнем занятии или мечте. Один вопрос за раз, подарков не обещай. По сигналу [ВРЕМЯ ЗАВЕРШАТЬ] коротко попрощайся по имени, с доброй шуткой и поздравлением.";
 const calmStartPrompt = "Говори спокойно и тепло. Назови гостя по имени при знакомстве, дальше обращайся по имени редко. Перед прощанием полностью ответь на последний вопрос и мягко пригласи созвониться ещё.";
 const startPrompt = "Говори по-дружески, как дедушка с внуком. Подхватывай деталь из ответа, спроси о мечте и дождись, пока собеседник договорит. В финале сначала ответь, затем тепло попрощайся.";
-const closingPhrase = /(?:до новой встречи|до скорой встречи|до свидания)[.!…\s]*$/i;
-const goodbyeAfterSeconds = 112;
-const callLimitSeconds = 230;
+const closingPhrase = /(?:до (?:новой|скорой|следующей) встречи|до свидания)[.!…»”"\s]*$/i;
+const invitePhrase = /(?:помашем|попрощаемся|скажем).{0,55}(?:прощани|до свидания|друг другу)[^?]*\?\s*$/i;
+const goodbyeWaitMs = 8000;
+const cueRetryMs = 11500;
 const quietLevel = .016;
-const naturalPauseMs = 2200;
+const naturalPauseMs = 1500;
 const farewellTailMs = 3200;
 
 function spokenText(text: string) {
@@ -43,9 +46,14 @@ type Call = {
   ticket?: string;
   logged: Map<string, { role: string; text: string }>;
   lastActivity: number;
-  closeAttempts: number;
-  closing?: { turn: number; audio: boolean };
-  farewell?: { at: number; turn: number };
+  closing?: {
+    stage: "invite" | "waiting" | "final";
+    turn: number;
+    sentAt: number;
+    attempts: number;
+    audio: boolean;
+    completedAt?: number;
+  };
 };
 type Line = { speaker: string; text: string };
 type Preferences = { voices: Voice[]; voice: string; model: Model; prompt: string; nextVoice: number; fast: boolean };
@@ -160,7 +168,6 @@ export default function Santa() {
     const value = textTurn.trim();
     if (!call?.session || !value) return;
     call.lastActivity = performance.now();
-    call.farewell = undefined;
     try {
       call.session.sendUserMessage(value, { audio: true });
       setTextTurn("");
@@ -252,7 +259,7 @@ export default function Santa() {
       return;
     }
     const call: Call = {
-      abort: new AbortController(), logged: new Map(), closeAttempts: 0,
+      abort: new AbortController(), logged: new Map(),
       lastActivity: performance.now(), userTurn: 0, repliedTo: 0, callerSpeaking: false,
     };
     let visitor = "";
@@ -271,7 +278,7 @@ export default function Santa() {
     setSeconds(0);
     setLatency(null);
     function line(speaker: string, segmentId: string, text: string) {
-      if (!text || text.trim() === finishSignal || active.current !== call) return;
+      if (!text || controlSignals.has(text.trim()) || active.current !== call) return;
       setLines(previous => ({ ...previous, [speaker + segmentId]: { speaker, text } }));
     }
     try {
@@ -284,6 +291,8 @@ export default function Santa() {
       if (!response.ok) throw new Error(result.error);
       call.ticket = result.journal_ticket;
       const token = result.session;
+      const duration = Number.isInteger(result.call_seconds) ? result.call_seconds : 120;
+      const grace = Number.isInteger(result.farewell_grace_seconds) ? result.farewell_grace_seconds : 45;
       if (active.current !== call) return;
       const session = await AgentSession.start({ sessionToken: token,
         audio: { inputDeviceId: mic || undefined, outputDeviceId: speaker || undefined },
@@ -296,15 +305,17 @@ export default function Santa() {
           onDisconnect: () => finish(call, "Связь завершена"),
           onError: ({ code }) => { if (active.current === call) setStatus("Ошибка связи: " + code); },
           onUserTranscript: ({ segmentId, text, final }) => {
-            if (active.current !== call || !text.trim() || text.trim() === finishSignal) return;
+            if (active.current !== call || !text.trim() || controlSignals.has(text.trim())) return;
             line("Вы", segmentId, text);
             call.lastActivity = performance.now();
             call.callerSpeaking = !final;
-            call.farewell = undefined;
             if (final && call.finalId !== segmentId) {
               call.finalId = segmentId;
               call.userTurn++;
-              call.logged?.set("u:"+segmentId,{role:"caller",text:text.slice(0,500)});
+              if (call.closing?.stage === "waiting" || call.closing?.stage === "final") {
+                call.closing = { stage: "final", turn: call.userTurn, sentAt: call.lastActivity, attempts: 0, audio: false };
+              }
+              call.logged.set("u:"+segmentId,{role:"caller",text:text.slice(0,500)});
               call.pending = { time: call.lastActivity, previous: call.agentId };
             }
           },
@@ -329,8 +340,14 @@ export default function Santa() {
             call.agentId = segmentId;
             call.completedAgentId = segmentId;
             call.repliedTo = turn;
-            if (call.closing && closingPhrase.test(spoken) && turn === call.userTurn) {
-              call.farewell = { at: call.lastActivity, turn };
+            const closing = call.closing;
+            if (!closing || turn !== call.userTurn || !spoken) return;
+            if (closing.stage === "invite" && invitePhrase.test(spoken)) {
+              closing.stage = "waiting";
+              closing.turn = call.userTurn;
+            } else if (closing.stage === "final" &&
+                       (closingPhrase.test(spoken) || (closing.attempts > 0 && !spoken.endsWith("?")))) {
+              closing.completedAt = call.lastActivity;
             }
           },
         },
@@ -341,6 +358,13 @@ export default function Santa() {
       setPhase("live");
       setStatus(modeLabels[session.mode] || "На связи");
       const time = performance.now();
+      function requestClosing(stage: "invite" | "final", now: number) {
+        const previous = call.closing;
+        call.closing = { stage, turn: call.userTurn, sentAt: now,
+          attempts: previous?.stage === stage ? previous.attempts + 1 : 1, audio: false };
+        call.lastActivity = now;
+        session.sendUserMessage(stage === "invite" ? inviteSignal : finalWishSignal, { audio: true });
+      }
       call.timer = window.setInterval(() => {
         const now = performance.now();
         const elapsed = Math.floor((now - time) / 1000);
@@ -351,29 +375,35 @@ export default function Santa() {
 
         const audioActive = input > quietLevel || output > quietLevel;
         if (audioActive || session.mode !== "listening") call.lastActivity = now;
-        if (call.closing && output > quietLevel) call.closing.audio = true;
-
+        const closing = call.closing;
+        if (closing && output > quietLevel) closing.audio = true;
         const idleFor = now - call.lastActivity;
-        const safePause = !call.callerSpeaking && idleFor >= naturalPauseMs &&
-          call.repliedTo === call.userTurn && call.agentId === call.completedAgentId;
 
-        if (safePause && call.farewell?.turn === call.userTurn && call.closing?.audio &&
-            now - call.farewell.at >= farewellTailMs && idleFor >= farewellTailMs) {
+        // Always release the connection at the end of the bounded farewell window.
+        if (elapsed >= duration + grace) { end(); return; }
+        if (elapsed < duration || idleFor < naturalPauseMs) return;
+
+        const replyReady = !call.callerSpeaking && call.repliedTo === call.userTurn &&
+          call.agentId === call.completedAgentId;
+        if (!replyReady && idleFor < 6500) return;
+
+        if (closing?.stage === "final" && closing.completedAt !== undefined &&
+            idleFor >= farewellTailMs &&
+            now - closing.completedAt >= (closing.audio ? farewellTailMs : goodbyeWaitMs)) {
           end();
           return;
         }
 
-        const canRequestFarewell = !call.closing ||
-          (call.closing.turn !== call.userTurn && !call.farewell) ||
-          (idleFor >= 22000 && !call.farewell);
-        if (elapsed >= goodbyeAfterSeconds && safePause && call.closeAttempts < 3 && canRequestFarewell) {
-          call.closing = { turn: call.userTurn, audio: false };
-          call.closeAttempts++;
-          call.lastActivity = now;
-          try { session.sendUserMessage(finishSignal, { audio: true }); } catch {}
-        }
-        // The safety limit may end an idle call, but never interrupts a live reply.
-        if (elapsed >= callLimitSeconds && safePause && idleFor >= 7000) end();
+        try {
+          if (!closing) {
+            requestClosing("invite", now);
+          } else if (closing.stage === "waiting" && idleFor >= goodbyeWaitMs) {
+            requestClosing("final", now);
+          } else if (closing.stage !== "waiting" && closing.completedAt === undefined &&
+                     closing.attempts < 2 && now - closing.sentAt >= cueRetryMs && idleFor >= 3500) {
+            requestClosing(closing.stage, now);
+          }
+        } catch { /* The next quiet window can retry, within the hard limit. */ }
       }, 100);
     } catch (error) {
       const message = error instanceof DOMException && error.name === "NotAllowedError"

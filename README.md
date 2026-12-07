@@ -2,7 +2,7 @@
 
 ## Текущая версия
 
-[Позвонить Деду Морозу](https://santa.185-28-173-84.sslip.io/v2/) · [Релиз 2.3](RELEASE_V2.3.md) · [Задачи 2.3](TODO.md#задачи-релиза-23) · [Промпт аудитора](AUDITOR_PROMPT.md).
+[Позвонить Деду Морозу](https://santa.185-28-173-84.sslip.io/v2/) · [Релиз 2.4](RELEASE_V2.4.md) · [Задачи 2.4](TODO.md#задачи-релиза-24) · [Промпт аудитора](AUDITOR_PROMPT.md).
 
 [Результаты](EXPERIMENTS.md) · [Паспорт](PROJECT_PASSPORT.md) · [Задачи](TODO.md) · [Прослушивание](catalog.html) · [Передача в ChatGPT](HANDOFF_TO_CHATGPT.md)
 
