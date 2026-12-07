@@ -4,3 +4,53 @@
 body { margin: 0; background: #092822; color: #f7f4e9; font-family: system-ui, sans-serif; }
 input, textarea, select { color-scheme: dark; }
 :focus-visible { outline: 2px solid #efc887; outline-offset: 3px; }
+
+.call-button {
+  --face: #f4cf82;
+  --rim: #9c5e28;
+  --ink: #331e13;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  min-height: 76px;
+  padding: .62rem .85rem;
+  border: 1px solid #fff4bf;
+  border-radius: 1.65rem;
+  background: linear-gradient(170deg, #fff5c3, var(--face) 52%, #e8ab57);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: inset 0 2px 0 #fff8, 0 5px 0 var(--rim), 0 11px 20px #0007;
+  cursor: pointer;
+  transition: transform 120ms, box-shadow 120ms;
+}
+.call-button:active { transform: translateY(3px); box-shadow: inset 0 2px 0 #fff6, 0 2px 0 var(--rim); }
+.call-button:disabled { opacity: .7; cursor: wait; }
+.call-dial {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 3.12rem;
+  height: 3.12rem;
+  border-radius: 50%;
+  border: 1px solid #fff6;
+  background: radial-gradient(circle at 30% 20%, #417f66, #104436 72%);
+  box-shadow: inset 0 2px 2px #fff3, 0 2px 4px #38281965;
+  color: #fff8df;
+}
+.call-caption strong { display: block; font-size: clamp(.98rem, 3.9vw, 1.25rem); line-height: 1.1; }
+.call-caption small { display: block; margin-top: .35rem; font-size: .73rem; line-height: 1.16; }
+.call-button[data-phase="joining"] .call-dial > svg { animation: santa-ring 1.4s ease-in-out infinite; }
+.call-ring { position: absolute; inset: -5px; border: 1px dashed #fff8df; border-radius: 50%; animation: santa-orbit 2.8s linear infinite; }
+.call-ring svg { position: absolute; left: 2px; top: -3px; color: #fff8df; filter: drop-shadow(0 1px 2px #092822); }
+.call-button[data-phase="live"] { grid-template-columns: auto minmax(0, 1fr) auto; --ink: #fff9e8; --rim: #6a271e; border-color: #ecb290; background: linear-gradient(165deg, #a84837, #863528 76%); }
+.call-button[data-phase="live"] .call-dial { background: radial-gradient(circle at 30% 20%, #a34a3c, #5e1e17); }
+.call-wave { display: flex; align-items: center; gap: 2px; height: 2rem; }
+.call-wave i { display: block; width: 3px; border-radius: 99px; background: #ffe4a0; transition: height 110ms ease-out; }
+@keyframes santa-ring { 0%, 45%, 100% { transform: rotate(0); } 10%, 28% { transform: rotate(-15deg); } 20%, 36% { transform: rotate(15deg); } }
+@keyframes santa-orbit { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .call-button, .call-wave i { transition: none; }
+  .call-button[data-phase="joining"] .call-dial > svg, .call-ring { animation: none; }
+}

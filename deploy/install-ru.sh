@@ -32,7 +32,6 @@ p = Path(sys.argv[1])
 p.write_text("SANTA_ORIGIN=https://santa.185-28-173-84.sslip.io\n"
              "SANTA_PORT=18766\nSANTA_JOURNAL=/var/lib/santa-web-v2/calls.sqlite\n"
              "SANTA_KEY_PATH=/var/lib/santa-web-v2/fish-key\n"
-             f"SANTA_CALL_CODE={secrets.token_urlsafe(16)}\n"
              f"SANTA_ADMIN_CODE={secrets.token_urlsafe(28)}\n")
 PY
     umask 022

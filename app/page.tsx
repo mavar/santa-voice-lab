@@ -1,7 +1,7 @@
 "use client";
 
 import { AgentSession } from "@fishaudio/agent-client";
-import { Phone, PhoneOff, SlidersHorizontal } from "lucide-react";
+import { Phone, PhoneOff, SlidersHorizontal, Snowflake } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 
@@ -42,8 +42,6 @@ export default function Santa() {
   const [settings, setSettings] = useState(false);
   const [hosted, setHosted] = useState(Boolean(base));
   const [canJournal, setCanJournal] = useState(false);
-  const [invite, setInvite] = useState("");
-  const [adult, setAdult] = useState(false);
   const [saveCall, setSaveCall] = useState(false);
   const [remember, setRemember] = useState(false);
   const [keyTab, setKeyTab] = useState(false);
@@ -53,7 +51,7 @@ export default function Santa() {
   const keyInput = useRef<HTMLInputElement>(null);
   const [keyReady, setKeyReady] = useState<boolean | null>(null);
   const [models, setModels] = useState<Model[]>(["s3-pro"]);
-  const [phase, setPhase] = useState<"idle" | "confirm" | "joining" | "live">("idle");
+  const [phase, setPhase] = useState<"idle" | "joining" | "live">("idle");
   const [status, setStatus] = useState("Дед Мороз ждёт звонка");
   const [lines, setLines] = useState<Record<string, Line>>({});
   const [seconds, setSeconds] = useState(0);
@@ -187,15 +185,19 @@ export default function Santa() {
     void call.session?.end().catch(() => setStatus("Соединение прервано"));
   }
 
-  function requestCall() {
-    if (keyReady !== true) { setKeyTab(true); setSettings(true); setStatus(keyReady === false ? "Для звонка нужен новый API-ключ Fish Audio." : "Перезапустите локальный сервер Santa."); return; }
-    if (!models.includes(prefs.model)) { setSettings(true); setStatus("Выберите опубликованный профиль модели."); return; }
-    setStatus("Подтвердите запуск короткого звонка");
-    setPhase("confirm");
-  }
-
   async function start() {
-    if (active.current || phase !== "confirm" || (hosted && (!adult || !invite.trim()))) return;
+    if (active.current || keyReady === null) return;
+    if (!keyReady) {
+      setKeyTab(true);
+      setSettings(true);
+      setStatus("Для звонка нужен API-ключ Fish Audio.");
+      return;
+    }
+    if (!models.includes(prefs.model)) {
+      setSettings(true);
+      setStatus("Выберите опубликованный профиль модели.");
+      return;
+    }
     const call: Call = { abort: new AbortController(), logged: new Map() };
     let visitor = "";
     if (saveCall && remember) {
@@ -206,7 +208,7 @@ export default function Santa() {
     }
     active.current = call;
     setPhase("joining");
-    setStatus("Соединяю с Дедом Морозом…");
+    setStatus("Звоним Деду Морозу…");
     setLines({});
     setSeconds(0);
     setLatency(null);
@@ -218,8 +220,8 @@ export default function Santa() {
       const response = await fetch(base + "/session", { method: "POST", signal: call.abort.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: prefs.model, voice: selectedVoice.id === firstVoice.id ? "" : selectedVoice.id,
-          prompt: prefs.prompt.trim() === startPrompt ? "" : prefs.prompt, confirmed: true,
-          access_code: invite.trim(), adult_confirmed: adult, journal: saveCall, visitor, fast: prefs.fast }) });
+          prompt: prefs.prompt.trim() === startPrompt ? "" : prefs.prompt,
+          journal: canJournal && saveCall, visitor, fast: prefs.fast }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       call.ticket = result.journal_ticket;
@@ -277,7 +279,10 @@ export default function Santa() {
         if (elapsed >= 130) end();
       }, 100);
     } catch (error) {
-      finish(call, error instanceof Error ? error.message : "Не удалось начать звонок.");
+      const message = error instanceof DOMException && error.name === "NotAllowedError"
+        ? "Разрешите микрофон в браузере и позвоните снова."
+        : error instanceof Error ? error.message : "Не удалось начать звонок.";
+      finish(call, message);
     }
   }
 
@@ -300,28 +305,25 @@ export default function Santa() {
         </div>
         <div className="relative -mt-2 px-4 pb-6 sm:px-8">
           <h1 className="font-serif text-[clamp(2rem,7vw,3rem)] leading-[1.06] text-snow">Позвони Деду Морозу</h1>
-          <p className="mt-2 text-sm text-snow/85" role="status">{status}</p>
-          {phase === "live" && <>
-            <div className="mx-auto my-3 flex h-11 max-w-[13rem] items-center justify-center gap-1" aria-hidden>
-              {[.3,.52,.78,1,.65,.9,.42,.8,1,.62,.75,.49,.28].map((weight, i) => <i key={i} className="w-1.5 rounded-full bg-gold transition-[height] duration-100 motion-reduce:transition-none" style={{height: 5 + volume * weight * 36 + "px"}} />)}
-            </div>
-            <p className="text-sm tabular-nums text-gold" aria-label="Время разговора">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</p>
-          </>}
-          {phase === "idle" && <Button onClick={requestCall} className="mx-auto mt-5 flex min-h-14 w-full items-center justify-center gap-3 bg-gold text-lg text-forest-950">
-            <Phone size={20} aria-hidden /> Позвонить Деду Морозу
-          </Button>}
-          {phase === "confirm" && <div className="mt-4 text-left">
-            {hosted && <label className="block text-sm">Код приглашения<input type="password" autoComplete="off" className={inputClass} value={invite} onChange={event => setInvite(event.target.value)} /></label>}
-            <p className="mt-3 text-sm text-snow/80">Примерно 2 минуты. Вы говорите с виртуальным Дедом Морозом. Fish Audio обрабатывает речь и хранит текст звонка. Местной аудиозаписи нет.</p>
-            {hosted && <label className="mt-3 flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={adult} onChange={e => setAdult(e.target.checked)} />Я взрослый участник или законный представитель ребёнка и разрешаю этот звонок.</label>}
-            {canJournal && <label className="mt-3 flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={saveCall} onChange={e => setSaveCall(e.target.checked)} />Сохранить текст в закрытом журнале на 30 дней. Доступ есть у администратора.</label>}
-            {canJournal && saveCall && <label className="mt-2 flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />Помнить, когда с этого браузера звонили в последний раз.</label>}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button onClick={start} disabled={hosted && (!invite.trim() || !adult)} className="flex-1 bg-gold text-forest-950">Позвонить</Button>
-              <Button className="border border-snow/30" onClick={() => { setPhase("idle"); setStatus("Дед Мороз ждёт звонка"); }}>Отмена</Button>
-            </div>
-          </div>}
-          {busy && <Button onClick={end} className="mx-auto mt-4 flex min-h-14 w-full items-center justify-center gap-2 bg-snow text-forest-950"><PhoneOff size={20} aria-hidden /> Положить трубку</Button>}
+          <p className={phase === "joining" ? "sr-only" : "mt-2 min-h-5 text-sm text-snow/85"} role="status">{status}</p>
+          <div className="mt-5">
+            <button type="button" className="call-button" data-phase={phase}
+              aria-label={phase === "idle" ? "Позвонить Деду Морозу" : "Положить трубку"}
+              disabled={keyReady === null} onClick={busy ? end : start}>
+              <span className="call-dial" aria-hidden="true">
+                {phase === "joining" && <span className="call-ring"><Snowflake size={13} /></span>}
+                {phase === "live" ? <PhoneOff size={27} /> : <Phone size={27} />}
+              </span>
+              <span className="call-caption">
+                <strong>{phase === "idle" ? "Позвонить Деду Морозу" : phase === "joining" ? "Идёт дозвон…" : "Дед Мороз на связи"}</strong>
+                {busy && <small>Нажми, чтобы положить трубку</small>}
+              </span>
+              {phase === "live" && <span data-testid="call-wave" className="call-wave" aria-hidden="true">
+                {[.38, .68, 1, .55, .82].map((weight, i) => <i key={i} style={{height: 5 + volume * weight * 26 + "px"}} />)}
+              </span>}
+            </button>
+            {phase === "live" && <p className="mt-3 text-xs tabular-nums text-gold" aria-label="Время разговора">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</p>}
+          </div>
         </div>
       </section>
 
@@ -342,9 +344,26 @@ export default function Santa() {
             <p role="status" className="mt-1 text-sm text-snow/80">{voiceStatus}</p>
           </form>
           <label>Сценарий разговора<textarea rows={4} maxLength={16000} className={inputClass} value={prefs.prompt} onChange={event => save(p => ({ ...p, prompt: event.target.value }))} /></label>
-          <div><h3 className="font-semibold text-gold">Скорость ответа</h3>
-            <label className="mt-2 flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={prefs.fast} onChange={e => save(p => ({ ...p, fast: e.target.checked }))} />Короткие ответы. Начинать с сути и говорить не больше двух фраз.</label>
+          <div><h3 className="font-semibold text-gold">Длина реплик</h3>
+            <p className="mt-1 text-sm text-snow/85">Короткий ответ занимает меньше времени в разговоре. Пауза перед ответом зависит от Fish Audio.</p>
+            <Button type="button" aria-pressed={prefs.fast} className="mt-2 border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
+              onClick={() => save(p => ({ ...p, fast: !p.fast }))}>Короткие ответы · {prefs.fast ? "вкл." : "выкл."}</Button>
           </div>
+          {canJournal && <details>
+            <summary className="cursor-pointer">Журнал и память</summary>
+            <p className="mt-2 text-sm text-snow/85">Fish Audio обрабатывает речь и хранит расшифровку. У нас можно отдельно сохранить текст в закрытом журнале на 30 дней.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button type="button" aria-pressed={saveCall} className="border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
+                onClick={() => setSaveCall(!saveCall)}>Сохранить текст звонка · {saveCall ? "вкл." : "выкл."}</Button>
+              {saveCall && <Button type="button" aria-pressed={remember} className="border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
+                onClick={() => setRemember(!remember)}>Помнить этот браузер · {remember ? "вкл." : "выкл."}</Button>}
+              <Button type="button" className="border border-snow/30" onClick={() => {
+                try { localStorage.removeItem("santa-return-v1"); } catch {}
+                setRemember(false);
+                setStatus("Память этого браузера очищена");
+              }}>Забыть этот браузер</Button>
+            </div>
+          </details>}
           <details><summary className="cursor-pointer">Микрофон и звук</summary>
             <Button className="my-2 border border-snow/30" onClick={loadDevices}>Найти аудиоустройства</Button>
             <label className="block">Микрофон<select className={inputClass} value={mic} onChange={event => setMic(event.target.value)}><option value="">По умолчанию</option>{devices.filter(d => d.kind === "audioinput" && d.deviceId !== "default").map(d => <option key={d.deviceId} value={d.deviceId}>{d.label || "Микрофон"}</option>)}</select></label>
@@ -363,7 +382,6 @@ export default function Santa() {
             <p className="mt-2 text-sm text-snow/80" role="status">{keyStatus || (keyReady ? "Ключ подключён." : "")}</p>
           </form>
         </details>}
-        {canJournal && <Button className="mt-2 border border-snow/30" onClick={() => { localStorage.removeItem("santa-return-v1"); setRemember(false); setStatus("Память этого браузера очищена"); }}>Забыть этот браузер</Button>}
         {phase === "live" && <div className="mt-3"><Button className="border border-snow/30" onClick={() => { void Promise.resolve().then(() => active.current?.session?.interrupt()).catch(() => setStatus("Не удалось перебить")); }}>Перебить</Button>
           <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void sendText(); }}>
             <label className="min-w-0 flex-1">Текстовое сообщение<input className={inputClass} maxLength={500} value={textTurn} onChange={event => setTextTurn(event.target.value)} /></label>

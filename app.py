@@ -31,7 +31,6 @@ ORIGIN = os.getenv("SANTA_ORIGIN", LOCAL_ORIGIN)
 HOST = ORIGIN.split("://", 1)[-1].split(":", 1)[0]
 DEPLOYED = ORIGIN != LOCAL_ORIGIN
 KEY_PATH = os.getenv("SANTA_KEY_PATH", "")
-CALL_CODE = os.getenv("SANTA_CALL_CODE", "")
 ADMIN_CODE = os.getenv("SANTA_ADMIN_CODE", "")
 DEFAULT_STORY = (
     "Ты добрый сказочный Дед Мороз, виртуальный собеседник. Веди беседу сам: короткие ответы и один лёгкий вопрос. "
@@ -70,9 +69,6 @@ class SessionOptions(BaseModel):
     model: str
     voice: str = Field(default="", max_length=32)
     prompt: str = Field(default="", max_length=16000)
-    confirmed: bool = False
-    adult_confirmed: bool = False
-    access_code: str = Field(default="", max_length=160)
     journal: bool = False
     visitor: str = Field(default="", max_length=60)
     fast: bool = False
@@ -243,15 +239,9 @@ def create_app(key, profiles):
     @app.post("/session")
     def session(options: SessionOptions, request: Request):
         if request.headers.get("origin") != ORIGIN:
-            return error_response(403, "Звонок доступен из локального интерфейса.")
+            return error_response(403, "Откройте страницу звонка и попробуйте снова.")
         if not key:
             return error_response(401, "Откройте вкладку «API-ключ» и подключите ключ Fish Audio.")
-        if DEPLOYED and (not CALL_CODE or not hmac.compare_digest(options.access_code, CALL_CODE)):
-            return error_response(403, "Введите код приглашения.")
-        if DEPLOYED and not options.adult_confirmed:
-            return error_response(400, "Звонок должен подтвердить взрослый.")
-        if not options.confirmed:
-            return error_response(400, "Подтвердите запуск звонка.")
         if options.model not in active_profiles:
             return error_response(409)
         if options.voice and not ID.fullmatch(options.voice):
