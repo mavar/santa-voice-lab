@@ -24,6 +24,11 @@ ORIGIN = f"http://127.0.0.1:{PORT}"
 API = "https://api.fish.audio"
 ID = re.compile(r"[a-f0-9]{32}")
 MODELS = ("s3-pro", "drama-3", "s2.1-pro")
+BROWSER_TEAM_PROFILES = {
+    "s3-pro": "945e0c09c017499aaa1c9c467352a02d",
+    "drama-3": "fff98b51acd247ebaf83f96c0b71674b",
+    "s2.1-pro": "a5c28ff0036f4208bf98b0ec14106544",
+}
 MESSAGES = {
     400: "Fish Audio отклонил параметры.",
     401: "Fish Audio отклонил API-ключ.",
@@ -74,10 +79,11 @@ def create_app(key, profiles):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
     lock = threading.Lock()
+    active_profiles = profiles
 
     @app.post("/credential")
     async def credential(request: Request):
-        nonlocal key
+        nonlocal key, active_profiles
         if request.headers.get("origin") != ORIGIN:
             return error_response(403, "Ключ можно подключить только в локальном интерфейсе.")
         try:
@@ -109,14 +115,17 @@ def create_app(key, profiles):
             return error_response(502, "Не удалось связаться с Fish Audio для проверки ключа.")
         available = {entry.get("agent_id") for entry in agents.get("agents", [])
                      if entry.get("publication_state") == "live" and entry.get("public_enabled") is False}
-        if not set(profiles.values()).issubset(available):
-            return error_response(403, "Ключ должен видеть все приватные профили Santa в их рабочем пространстве.")
+        matching = next((group for group in (profiles, BROWSER_TEAM_PROFILES)
+                         if set(group.values()).issubset(available)), None)
+        if matching is None:
+            return error_response(403, "Этот ключ не видит приватные профили Santa.")
+        active_profiles = matching
         key = candidate
         return JSONResponse({"key_ready": True}, headers={"Cache-Control": "no-store"})
 
     @app.get("/status")
     def status():
-        return JSONResponse({"key_ready": bool(key), "models": list(profiles)}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"key_ready": bool(key), "models": list(active_profiles)}, headers={"Cache-Control": "no-store"})
 
     @app.get("/voice/{voice_id}")
     def voice(voice_id: str):
@@ -143,11 +152,11 @@ def create_app(key, profiles):
             return error_response(401, "Откройте вкладку «API-ключ» и подключите ключ Fish Audio.")
         if not options.confirmed:
             return error_response(400, "Подтвердите запуск звонка.")
-        if options.model not in profiles:
+        if options.model not in active_profiles:
             return error_response(409)
         if options.voice and not ID.fullmatch(options.voice):
             return error_response(400, "Некорректный ID голоса.")
-        payload = {"agent_id": profiles[options.model], "record_audio": False}
+        payload = {"agent_id": active_profiles[options.model], "record_audio": False}
         overrides = {}
         if options.voice:
             overrides["voice_id"] = options.voice
