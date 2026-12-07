@@ -9,13 +9,20 @@ import { CallSounds } from "./call-sounds";
 const base = process.env.NEXT_PUBLIC_SANTA_BASE_PATH || "";
 const inviteSignal = "[ВРЕМЯ ЗАВЕРШАТЬ]";
 const finalWishSignal = "[СКАЖИ ПОСЛЕДНЕЕ ПОЖЕЛАНИЕ]";
-const controlSignals = new Set([inviteSignal, finalWishSignal]);
+const silenceSignal = "[ГОСТЬ МОЛЧИТ]";
+const secondSilenceSignal = "[ГОСТЬ ВСЁ ЕЩЁ МОЛЧИТ]";
+const controlSignals = new Set([inviteSignal, finalWishSignal, silenceSignal, secondSilenceSignal]);
+const silencePrompts = [
+  { waitMs: 8000, signal: silenceSignal },
+  { waitMs: 16000, signal: secondSilenceSignal },
+];
 const firstVoice = { id: "a8b41c9402d1411d832af0e080c8804f", title: "Мудрый Рассказчик", number: 1 };
 const previousStartPrompt = "Дед Мороз, веди тёплый новогодний разговор. Узнай, как обращаться к гостю, скажи добрые слова или достоверный факт об имени, спроси о зимнем занятии или мечте. Один вопрос за раз, подарков не обещай. По сигналу [ВРЕМЯ ЗАВЕРШАТЬ] коротко попрощайся по имени, с доброй шуткой и поздравлением.";
 const calmStartPrompt = "Говори спокойно и тепло. Назови гостя по имени при знакомстве, дальше обращайся по имени редко. Перед прощанием полностью ответь на последний вопрос и мягко пригласи созвониться ещё.";
 const previousStoryPrompt = "Говори по-дружески, как дедушка с внуком. Подхватывай деталь из ответа, спроси о мечте и дождись, пока собеседник договорит. В финале сначала ответь, затем тепло попрощайся.";
 const previousImprovPrompt = "Говори тепло, как дедушка. Подхвати одну деталь о госте и расскажи короткий забавный случай из своей сказочной жизни. Оставляй место для ответа и иногда говори без вопроса.";
-const startPrompt = "Говори тепло, как дедушка. Подхвати идею собеседника и придумай короткий смешной случай. Дай гостю простой выбор или роль в истории, затем обыграй его ответ.";
+const previousGuidedPrompt = "Говори тепло, как дедушка. Подхвати идею собеседника и придумай короткий смешной случай. Дай гостю простой выбор или роль в истории, затем обыграй его ответ.";
+const startPrompt = "Говори тепло, как дедушка. Узнай имя и возраст по очереди. Веди беседу сам: расскажи короткую историю, пригласи помочь герою и спроси о новогоднем желании.";
 const goodbyeWaitMs = 8000;
 const cueRetryMs = 11500;
 const quietLevel = .016;
@@ -50,6 +57,7 @@ type Call = {
   logged: Map<string, { role: string; text: string }>;
   lastActivity: number;
   lastPlaybackAt?: number;
+  silencePromptsSent: number;
   closing?: {
     stage: "invite" | "waiting" | "final";
     turn: number;
@@ -72,7 +80,7 @@ function readPreferences(): Preferences {
     if (saved && Array.isArray(saved.voices)) {
       const voices = current ? saved.voices : saved.voices.filter((voice: Voice) => voice.id !== firstVoice.id);
       const voice = !current && saved.voice === firstVoice.id ? "" : (saved.voice ?? "");
-      const builtInPrompt = [previousStartPrompt, calmStartPrompt, previousStoryPrompt, previousImprovPrompt].includes(saved.prompt);
+      const builtInPrompt = [previousStartPrompt, calmStartPrompt, previousStoryPrompt, previousImprovPrompt, previousGuidedPrompt].includes(saved.prompt);
       return { ...defaults, ...saved, voices, voice, useDefaultModel: saved.useDefaultModel ?? saved.model === defaults.model,
         prompt: builtInPrompt ? startPrompt : (saved.prompt ?? startPrompt) };
     }
@@ -286,7 +294,7 @@ export default function Santa() {
     }
     const call: Call = {
       abort: new AbortController(), logged: new Map(),
-      lastActivity: performance.now(), userTurn: 0, repliedTo: 0, callerSpeaking: false,
+      lastActivity: performance.now(), userTurn: 0, repliedTo: 0, callerSpeaking: false, silencePromptsSent: 0,
     };
     let visitor = "";
     if (canJournal && saveCall && remember) {
@@ -338,6 +346,7 @@ export default function Santa() {
             if (final && call.finalId !== segmentId) {
               call.finalId = segmentId;
               call.userTurn++;
+              call.silencePromptsSent = 0;
               if (call.closing?.stage === "waiting" || call.closing?.stage === "final") {
                 call.closing = { stage: "final", turn: call.userTurn, sentAt: call.lastActivity, attempts: 0, previous: call.agentId };
               }
@@ -416,11 +425,19 @@ export default function Santa() {
           end();
           return;
         }
-        if (elapsed < duration || idleFor < naturalPauseMs) return;
-
-        const replyReady = !call.callerSpeaking && call.repliedTo === call.userTurn &&
-          call.agentId === call.completedAgentId;
-        if (!replyReady && idleFor < 6500) return;
+        const replyReady = call.repliedTo === call.userTurn && call.agentId === call.completedAgentId;
+        if (elapsed < duration) {
+          const prompt = silencePrompts[call.silencePromptsSent];
+          if (prompt && call.lastPlaybackAt !== undefined && replyReady &&
+              idleFor >= prompt.waitMs + (call.callerSpeaking ? 4500 : 0)) {
+            call.silencePromptsSent++;
+            call.lastActivity = now;
+            session.sendUserMessage(prompt.signal, { audio: true });
+          }
+          return;
+        }
+        if (idleFor < naturalPauseMs) return;
+        if ((!replyReady || call.callerSpeaking) && idleFor < 6500) return;
 
         // Fish can finalize the transcript before its audio has finished playing.
         if (closing?.stage === "final" && closing.completedAt !== undefined &&

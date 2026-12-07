@@ -1,8 +1,9 @@
 const { chromium } = require(process.env.SANTA_PLAYWRIGHT_MODULE || "playwright");
 const assert = require("node:assert/strict");
 
-const [site, silentFixture] = process.argv.slice(2);
-if (!site || !silentFixture) throw Error("Usage: node deploy/Smoke-Story-Ru.cjs <site/v2> <silent.wav>");
+const [site, silentFixture, mode] = process.argv.slice(2);
+const quietScenario = mode === "--quiet";
+if (!site || !silentFixture) throw Error("Usage: node deploy/Smoke-Story-Ru.cjs <site/v2> <silent.wav> [--quiet]");
 
 async function verifyCall(browser, introduction, interest, choice, choicePattern, question, answerPattern) {
   const page = await browser.newPage({ permissions: ["microphone"], viewport: { width: 375, height: 812 } });
@@ -12,7 +13,7 @@ async function verifyCall(browser, introduction, interest, choice, choicePattern
       const session = await response.json();
       assert.equal(response.status(), 200, session.error);
       // Shorten the timer only for this test browser, without editing the shared settings.
-      await route.fulfill({ response, json: { ...session, call_seconds: 36, farewell_grace_seconds: 5 } });
+      await route.fulfill({ response, json: { ...session, call_seconds: quietScenario ? 90 : 36, farewell_grace_seconds: 5 } });
     });
     await page.addInitScript(() => {
       window.santaAudio = { pickups: [], tones: [], audible: 0 };
@@ -80,6 +81,45 @@ async function verifyCall(browser, introduction, interest, choice, choicePattern
     await quietAfter(0);
     const greeting = (await lines.allTextContents())[0];
     assert.match(greeting, /Алло.*добрый день.*Это Дед Мороз.*С кем разговариваю/i);
+    if (quietScenario) {
+      async function exchange(message) {
+        const sentAt = await page.evaluate(() => performance.now());
+        if (message) await send(message);
+        await quietAfter(sentAt);
+        return (await lines.allTextContents()).at(-1);
+      }
+      const age = await exchange("Меня зовут Андрей.");
+      assert.match(age, /сколько[^?.]{0,20}лет|какого[^?.]{0,15}возраста/i);
+
+      const firstNudge = await exchange();
+      assert.match(firstNudge, /алло|слыш|со мной|на связи/i);
+      const secondNudge = await exchange();
+      assert.match(secondNudge, /слово|скажи|ответь|на связи|слыш|я тут/i);
+      assert.notEqual(firstNudge, secondNudge);
+
+      const praise = await exchange("Мне восемь лет. Я сам вырезал двадцать бумажных звёздочек для ёлки.");
+      assert.match(praise, /зв[её]зд|вырезал|двадцать|20/i);
+      assert.match(praise, /сам|стара|терпени|молодец|золотые руки|ловко|мастер|здорово/i);
+      assert.match(praise, /[?]|давай|выбери|расскажи/i);
+      const topics = [praise];
+      for (const turn of [
+        "Мы с сестрой повесим звёздочки на ёлку, а остальные поделки подарим бабушке.",
+        "Будем встречать Новый год семьёй. Я придумал смешную загадку для сестры.",
+      ]) {
+        if (topics.some(line => /(?:подар|мечт|желани)[^?]*\?/i.test(line))) break;
+        topics.push(await exchange(turn));
+      }
+      assert(topics.some(line => /(?:подар|мечт|желани)[^?]*\?/i.test(line)), JSON.stringify(topics));
+      const support = await exchange("Хочу набор фокусника. Но переживаю, вдруг не получится показать фокус.");
+      assert.match(support, /фокус|трюк/i);
+      assert.match(support, /\?[»”"]?$/, "After encouragement, ask a question the child can answer now: " + support);
+      assert.match(support, /попроб|перв|начни|не страшно|волнов|пережив|практи|потихоньку|потренир/i);
+      assert(!(await lines.allTextContents()).some(line => /\[ГОСТЬ/.test(line)), "Hide internal cues from the transcript");
+      await page.getByRole("button", { name: "Положить трубку", exact: true }).click();
+      await dial.waitFor();
+      console.log(JSON.stringify({ age, firstNudge, secondNudge, praise, topics, support }));
+      return;
+    }
     const introAt = await page.evaluate(() => performance.now());
     await send(introduction);
     await quietAfter(introAt);
@@ -143,6 +183,7 @@ async function verifyCall(browser, introduction, interest, choice, choicePattern
   try {
     const first = await verifyCall(browser, "Я Саша, мне девять лет, я в третьем классе и очень люблю играть на гитаре.",
       /гитар|струн|мелоди|музык/i, "Я выбираю бубенцы. Пусть у зверят будет свой оркестр!", /бубенц|оркестр|звен|зазвон/i, "А сколько струн у обычной гитары?", /шесть|шести|\b6\b/i);
+    if (quietScenario) return;
     const second = await verifyCall(browser, "Меня зовут Маша, мне восемь лет и я люблю рисовать лошадей.",
       /рисова|рисунк|карандаш|кисточ|лошад|кон[ьи]/i, "Давай добавим нарисованной лошадке синюю гриву!", /син[еюя]|грив/i, "А где ты живёшь, дедушка?", /устюг|север|лес|резиденц/i);
     assert.notEqual(first.invite, second.invite);
