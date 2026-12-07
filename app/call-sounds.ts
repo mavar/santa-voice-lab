@@ -24,15 +24,48 @@ export class CallSounds {
     this.ringing = undefined;
   }
 
+  pickup() {
+    this.stopDial();
+    this.handset(.043);
+  }
+
   hangup() {
     this.stopDial();
-    for (let beep = 0; beep < 4; beep++) this.tone(beep * .27, .16);
+    this.handset(.068);
+    for (let beep = 0; beep < 4; beep++) this.tone(.19 + beep * .27, .16);
   }
 
   dispose() {
     this.stopDial();
     void this.context?.close().catch(() => undefined);
     this.context = undefined;
+  }
+
+  private handset(level: number) {
+    const context = this.context;
+    if (!context || context.state === "closed") return;
+    const duration = .105;
+    const sampleRate = context.sampleRate;
+    const buffer = context.createBuffer(1, Math.ceil(duration * sampleRate), sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let index = 0; index < samples.length; index++) {
+      const time = index / sampleRate;
+      const attack = Math.min(1, time / .004);
+      const body = .72 * Math.sin(2 * Math.PI * 135 * time)
+        + .28 * Math.sin(2 * Math.PI * 225 * time);
+      const contact = (2 * Math.random() - 1) * Math.exp(-time / .009);
+      samples[index] = attack * (body * Math.exp(-time / .023) + .32 * contact);
+    }
+    const source = context.createBufferSource();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    source.buffer = buffer;
+    filter.type = "lowpass";
+    filter.frequency.value = 620;
+    gain.gain.value = level;
+    source.connect(filter).connect(gain).connect(context.destination);
+    source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
+    source.start();
   }
 
   private tone(delay: number, duration: number) {
