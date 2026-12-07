@@ -66,6 +66,11 @@ class VoiceLab:
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute("SELECT * FROM voices ORDER BY number")]
 
+    def voice_by_id(self, voice_id: str):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM voices WHERE voice_id=?", (voice_id,)).fetchone()
+            return dict(row) if row else None
+
     def clip(self, number: int, model: str):
         return self.audio / f"{number}-{model}.mp3"
 

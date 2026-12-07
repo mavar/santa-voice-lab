@@ -45,6 +45,17 @@ async function touch(cdp, points) {
     const records = before.voices.flatMap(voice => Object.values(voice.samples));
     assert.equal(records.length, 144);
     assert.equal(await rows.count(), 144);
+    assert.deepEqual(await rows.locator("[data-recording]").evaluateAll(
+      items => items.map(item => Number(item.dataset.recording))),
+    Array.from({ length: 144 }, (_, index) => index + 1));
+    const narrator = before.voices.find(voice => voice.title === "Мудрый Рассказчик");
+    assert.equal(narrator.number, 27);
+    const narratorRow = page.locator("#sample-27-s3-pro");
+    assert.equal(await narratorRow.getByText("Голос №27", { exact: true }).count(), 1);
+    await page.getByRole("combobox").selectOption("drama-3");
+    await firstTrack.waitFor({ state: "hidden" });
+    assert.equal(await rows.first().locator("[data-recording]").getAttribute("data-recording"), "2");
+    await page.getByRole("combobox").selectOption("all");
     assert(await page.evaluate(() => document.documentElement.scrollWidth === 320));
     assert((await firstTrack.getByRole("button", { name: /^Нравится/ }).boundingBox()).height >= 48);
     assert((await drama.boundingBox()).y > (await firstTrack.boundingBox()).y);
@@ -111,10 +122,27 @@ async function touch(cdp, points) {
     const voices = admin.getByLabel("Голос из каталога");
     await voices.waitFor();
     assert.equal(await voices.locator("option").count(), 49);
-    console.log("144 rows, thumb-sized controls, double tap, both swipe directions, audio queue, isolated votes and ranking verified.");
+    assert.match(await voices.locator('option[value=""]').textContent(), /^27 .*Мудрый Рассказчик/);
+    const adminAdd = admin.getByText("Добавить другой голос", { exact: true });
+    assert(!(await admin.locator("#catalog-id").isVisible()));
+    await adminAdd.click();
+    assert(await admin.locator("#catalog-id").isVisible());
+
+    const callPage = await first.newPage();
+    await callPage.goto(site + "/");
+    await callPage.getByRole("button", { name: "Настройки", exact: true }).click();
+    const currentVoice = await (await callPage.request.get(site + "/status")).json();
+    const callChoice = callPage.getByText(
+      String(currentVoice.default_voice.number).padStart(2, "0") + " · " +
+      currentVoice.default_voice.title + " (из админки)", { exact: true });
+    assert.equal(await callChoice.count(), 1);
+    assert(!(await callPage.locator("#voice-id").isVisible()));
+    await callPage.getByText("Добавить голос", { exact: true }).click();
+    assert(await callPage.locator("#voice-id").isVisible());
+    console.log("144 consecutive recordings, catalog voice numbers, collapsed add fields, thumb-sized controls, double tap, both swipe directions, audio queue, isolated votes and ranking verified.");
   } finally {
     if (firstReady) await Promise.all(["s3-pro", "drama-3", "s2.1-pro"].map(model => value(first, 1, model, 0)));
     if (otherReady) await value(other, 1, "drama-3", 0);
     await browser.close();
   }
-})().catch(err => { console.error(err.message); process.exitCode = 1; });
+})().catch(err => { console.error(err.stack); process.exitCode = 1; });

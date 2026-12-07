@@ -35,6 +35,7 @@ HOST = ORIGIN.split("://", 1)[-1].split(":", 1)[0]
 DEPLOYED = ORIGIN != LOCAL_ORIGIN
 KEY_PATH = os.getenv("SANTA_KEY_PATH", "")
 DEFAULT_CALL_SECONDS = 120
+DEFAULT_VOICE_ID = "a8b41c9402d1411d832af0e080c8804f"
 MIN_CALL_SECONDS = 15
 MAX_CALL_SECONDS = 900
 FAREWELL_GRACE_SECONDS = 45
@@ -407,6 +408,7 @@ def create_app(key, profiles):
         return JSONResponse({
             "voices": voice_lab.entries() if voice_lab else [],
             "selected": voice_lab.selected() if voice_lab else None,
+            "default_voice": voice_lab.voice_by_id(DEFAULT_VOICE_ID) if voice_lab else None,
         }, headers={"Cache-Control": "no-store"})
 
     @app.post("/admin/voices")
@@ -435,12 +437,15 @@ def create_app(key, profiles):
 
     @app.get("/status")
     def status():
-        selected = voice_lab.selected() if voice_lab else None
+        default_voice = (voice_lab.selected() or voice_lab.voice_by_id(DEFAULT_VOICE_ID)) if voice_lab else None
         return JSONResponse({
             "key_ready": bool(key), "models": list(active_profiles), "hosted": DEPLOYED,
             "journal": journal is not None,
             "voice_catalog": voice_lab is not None,
-            "default_voice": {"title": selected["title"], "model": selected["model"]} if selected else None,
+            "default_voice": {
+                "number": default_voice["number"], "title": default_voice["title"],
+                "model": default_voice.get("model", "s3-pro"),
+            } if default_voice else None,
         }, headers={"Cache-Control": "no-store"})
 
     @app.get("/voice/{voice_id}")

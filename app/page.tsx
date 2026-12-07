@@ -89,7 +89,7 @@ export default function Santa() {
   const [hosted, setHosted] = useState(Boolean(base));
   const [canJournal, setCanJournal] = useState(false);
   const [hasVoiceCatalog, setHasVoiceCatalog] = useState(Boolean(base));
-  const [defaultVoice, setDefaultVoice] = useState<{title: string; model: Model} | null>(null);
+  const [defaultVoice, setDefaultVoice] = useState<{number: number; title: string; model: Model} | null>(null);
   const [saveCall, setSaveCall] = useState(false);
   const [remember, setRemember] = useState(false);
   const [keyTab, setKeyTab] = useState(false);
@@ -487,15 +487,23 @@ export default function Santa() {
             {(Object.keys(modelLabels) as Model[]).map(model => <option key={model} value={model} disabled={!models.includes(model)}>{modelLabels[model]}</option>)}
           </select></label>
           <label>Голос<select className={inputClass} value={prefs.voice} onChange={event => save(p => ({ ...p, voice: event.target.value }))}>
-            {prefs.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.id === firstVoice.id && defaultVoice ? "Как в админке · " + defaultVoice.title : String(voice.number).padStart(2, "0") + " · " + voice.title}</option>)}
+            {prefs.voices.map(voice => {
+              const display = voice.id === firstVoice.id && defaultVoice ? defaultVoice : voice;
+              return <option key={voice.id} value={voice.id}>
+                {String(display.number).padStart(2, "0") + " · " + display.title + (display === defaultVoice ? " (из админки)" : "")}
+              </option>;
+            })}
           </select></label>
-          <form onSubmit={event => { event.preventDefault(); void addVoice(); }}>
-            <label htmlFor="voice-id">Добавить голос по ID или ссылке Fish Audio</label>
-            <input id="voice-id" className={inputClass} value={voiceInput} onChange={event => setVoiceInput(event.target.value)} />
-            <Button type="submit" disabled={adding} className="mt-2 border border-snow/30">Добавить</Button>
-            {selectedVoice.id !== firstVoice.id && <Button type="button" className="ml-2 border border-snow/30" onClick={() => save(p => ({ ...p, voice: firstVoice.id, voices: p.voices.filter(voice => voice.id !== p.voice) }))}>Убрать выбранный</Button>}
-            <p role="status" className="mt-1 text-sm text-snow/80">{voiceStatus}</p>
-          </form>
+          <details>
+            <summary className="cursor-pointer">Добавить голос</summary>
+            <form onSubmit={event => { event.preventDefault(); void addVoice(); }}>
+              <label htmlFor="voice-id">ID или ссылка Fish Audio</label>
+              <input id="voice-id" className={inputClass} value={voiceInput} onChange={event => setVoiceInput(event.target.value)} />
+              <Button type="submit" disabled={adding} className="mt-2 border border-snow/30">Добавить</Button>
+              {selectedVoice.id !== firstVoice.id && <Button type="button" className="ml-2 border border-snow/30" onClick={() => save(p => ({ ...p, voice: firstVoice.id, voices: p.voices.filter(voice => voice.id !== p.voice) }))}>Убрать выбранный</Button>}
+              <p role="status" className="mt-1 text-sm text-snow/80">{voiceStatus}</p>
+            </form>
+          </details>
           <label>Сценарий разговора<textarea rows={4} maxLength={16000} className={inputClass} value={prefs.prompt} onChange={event => save(p => ({ ...p, prompt: event.target.value }))} /></label>
           <div><h3 className="font-semibold text-gold">Длина реплик</h3>
             <p className="mt-1 text-sm text-snow/85">Короткий ответ занимает меньше времени в разговоре. Пауза перед ответом зависит от Fish Audio.</p>

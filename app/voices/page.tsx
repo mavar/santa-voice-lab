@@ -10,14 +10,14 @@ type Model = keyof typeof models;
 type Vote = -1 | 0 | 1;
 type Rating = { likes: number; dislikes: number; voted: Vote };
 type Voice = { number: number; title: string; models: Model[]; samples: Partial<Record<Model, Rating>> };
-type Track = { number: number; title: string; model: Model; rating: Rating };
+type Track = { number: number; recording: number; title: string; model: Model; rating: Rating };
 const engineOrder = Object.keys(models) as Model[];
 const noRating: Rating = { likes: 0, dislikes: 0, voted: 0 };
 const button = "inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-snow/20 px-3 py-2 text-sm font-semibold disabled:opacity-45";
 const iconButton = button + " min-w-13 shrink-0";
 const label = (n: number) => String(n).padStart(2, "0");
 const id = (track: Track) => "sample-" + track.number + "-" + track.model;
-const caption = (track: Track) => "№" + label(track.number) + " · " + track.title + " · " + models[track.model];
+const caption = (track: Track) => "Запись №" + label(track.recording) + " · " + track.title + " · " + models[track.model];
 const score = (track: Track) => track.rating.likes - track.rating.dislikes;
 
 export default function VoiceCatalog() {
@@ -55,7 +55,7 @@ export default function VoiceCatalog() {
 
   const tracks: Track[] = voices.flatMap(voice => voice.models.map(model => ({
     number: voice.number, title: voice.title, model, rating: voice.samples?.[model] ?? noRating,
-  })));
+  }))).map((track, index) => ({ ...track, recording: index + 1 }));
   const ranked = tracks.filter(track => track.rating.likes > 0)
     .sort((a, b) => score(b) - score(a) || b.rating.likes - a.rating.likes ||
       a.number - b.number || engineOrder.indexOf(a.model) - engineOrder.indexOf(b.model));
@@ -244,8 +244,11 @@ export default function VoiceCatalog() {
                   {activeRow && playing ? <Pause size={21} aria-hidden /> : <Play size={21} aria-hidden />}
                 </button>
                 <div data-swipe-zone className="min-h-13 min-w-0 py-1">
-                  <p className="m-0 text-xs tabular-nums text-gold">№{label(track.number)} · {models[track.model]}</p>
+                  <p className="m-0 text-xs tabular-nums text-gold" data-recording={track.recording}>
+                    №{label(track.recording)} · {models[track.model]}
+                  </p>
                   <h2 className="break-words font-serif text-base leading-tight sm:text-lg">{track.title}</h2>
+                  <p className="m-0 text-xs tabular-nums text-snow/75">Голос №{label(track.number)}</p>
                 </div>
                 <div className="flex gap-1">
                   <button type="button" className={iconButton + " flex-col gap-0 px-1 aria-pressed:bg-gold aria-pressed:text-forest-950"}

@@ -107,7 +107,7 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
       </select>
       <div class="actions"><button id="voices-save" type="submit">Назначить для новых звонков</button></div>
     </form>
-    <details class="actions"><summary>Добавить другой голос</summary>
+    <details id="voice-add-details" class="actions"><summary>Добавить другой голос</summary>
       <form id="voice-add-form">
         <label for="catalog-id">ID или ссылка Fish Audio</label>
         <input id="catalog-id" required autocomplete="off" spellcheck="false">
@@ -219,8 +219,10 @@ function formatVoice(voice) {
   return String(voice.number).padStart(2, "0") + " · " + voice.title;
 }
 let voiceChoices = [];
+let defaultVoice;
 function showVoiceId() {
-  const voice = voiceChoices.find(entry => entry.number === Number(byId("catalog-voice").value));
+  const number = byId("catalog-voice").value;
+  const voice = number ? voiceChoices.find(entry => entry.number === Number(number)) : defaultVoice;
   byId("voice-detail").hidden = !voice;
   byId("catalog-voice-id").textContent = voice?.voice_id || "";
 }
@@ -228,8 +230,9 @@ byId("catalog-voice").addEventListener("change", showVoiceId);
 async function loadVoices() {
   const data = await (await request("/voices")).json();
   voiceChoices = data.voices;
+  defaultVoice = data.default_voice;
   const select = byId("catalog-voice");
-  select.replaceChildren(new Option("Штатный голос агента", ""));
+  select.replaceChildren(new Option(defaultVoice ? formatVoice(defaultVoice) + " (штатный)" : "Штатный голос агента", ""));
   data.voices.forEach(voice => {
     const option = new Option(formatVoice(voice) + (voice.available ? "" : " · недоступен"), voice.number);
     option.disabled = !voice.available;
@@ -242,7 +245,8 @@ async function loadVoices() {
   }
   byId("voices-form").hidden = !data.voices.some(voice => voice.available);
   showVoiceId();
-  return selected ? "Текущий голос · " + formatVoice(selected) : "В каталоге голосов: " + data.voices.length + ".";
+  const current = selected || defaultVoice;
+  return current ? "Текущий голос · " + formatVoice(current) : "В каталоге голосов: " + data.voices.length + ".";
 }
 action("voices-load", loadVoices);
 action("voices-save", async () => {
@@ -264,6 +268,7 @@ action("voices-add", async () => {
     body: JSON.stringify({voice_id: voiceId})
   })).json();
   field.value = "";
+  byId("voice-add-details").open = false;
   await loadVoices();
   return "Добавлен голос «" + data.title + "».";
 }, "voice-add-form");
