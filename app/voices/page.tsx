@@ -17,7 +17,8 @@ const button = "inline-flex min-h-12 items-center justify-center gap-2 rounded-x
 const iconButton = button + " min-w-13 shrink-0";
 const label = (n: number) => String(n).padStart(2, "0");
 const id = (track: Track) => "sample-" + track.number + "-" + track.model;
-const caption = (track: Track) => "Запись №" + label(track.recording) + " · " + track.title + " · " + models[track.model];
+const voiceCaption = (track: Track) => "№" + label(track.number) + " · " + track.title;
+const caption = (track: Track) => voiceCaption(track) + " · " + models[track.model];
 const score = (track: Track) => track.rating.likes - track.rating.dislikes;
 
 export default function VoiceCatalog() {
@@ -244,11 +245,10 @@ export default function VoiceCatalog() {
                   {activeRow && playing ? <Pause size={21} aria-hidden /> : <Play size={21} aria-hidden />}
                 </button>
                 <div data-swipe-zone className="min-h-13 min-w-0 py-1">
-                  <p className="m-0 text-xs tabular-nums text-gold" data-recording={track.recording}>
-                    №{label(track.recording)} · {models[track.model]}
+                  <h2 className="break-words font-serif text-base leading-tight sm:text-lg">{voiceCaption(track)}</h2>
+                  <p className="m-0 text-xs tabular-nums text-snow/75" data-recording={track.recording}>
+                    {models[track.model]} · Запись {String(track.recording).padStart(3, "0")}
                   </p>
-                  <h2 className="break-words font-serif text-base leading-tight sm:text-lg">{track.title}</h2>
-                  <p className="m-0 text-xs tabular-nums text-snow/75">Голос №{label(track.number)}</p>
                 </div>
                 <div className="flex gap-1">
                   <button type="button" className={iconButton + " flex-col gap-0 px-1 aria-pressed:bg-gold aria-pressed:text-forest-950"}

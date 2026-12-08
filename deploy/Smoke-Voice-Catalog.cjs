@@ -50,8 +50,11 @@ async function touch(cdp, points) {
     Array.from({ length: 144 }, (_, index) => index + 1));
     const narrator = before.voices.find(voice => voice.title === "Мудрый Рассказчик");
     assert.equal(narrator.number, 27);
+    const labels = before.voices.flatMap(voice => voice.models.map(
+      () => "№" + String(voice.number).padStart(2, "0") + " · " + voice.title));
+    assert.deepEqual(await rows.getByRole("heading").allTextContents(), labels);
     const narratorRow = page.locator("#sample-27-s3-pro");
-    assert.equal(await narratorRow.getByText("Голос №27", { exact: true }).count(), 1);
+    assert.match(await narratorRow.locator("[data-recording]").textContent(), /S3 Pro · Запись 079/);
     await page.getByRole("combobox").selectOption("drama-3");
     await firstTrack.waitFor({ state: "hidden" });
     assert.equal(await rows.first().locator("[data-recording]").getAttribute("data-recording"), "2");
@@ -122,7 +125,7 @@ async function touch(cdp, points) {
     const voices = admin.getByLabel("Голос из каталога");
     await voices.waitFor();
     assert.equal(await voices.locator("option").count(), 49);
-    assert.match(await voices.locator('option[value=""]').textContent(), /^27 .*Мудрый Рассказчик/);
+    assert.match(await voices.locator('option[value=""]').textContent(), /^№27 .*Мудрый Рассказчик/);
     const adminAdd = admin.getByText("Добавить другой голос", { exact: true });
     assert(!(await admin.locator("#catalog-id").isVisible()));
     await adminAdd.click();
@@ -141,7 +144,9 @@ async function touch(cdp, points) {
     assert.deepEqual(await choice.locator("option").evaluateAll(options => options.map(option => option.value)),
       ["", ...catalogVoices.map(voice => voice.id)]);
     assert.equal(new Set(catalogVoices.map(voice => voice.id)).size, 48);
-    assert.equal(await choice.getByRole("option", {name: "27 · Мудрый Рассказчик", exact: true}).count(), 1);
+    const adminLabels = await voices.locator('option:not([value=""])').allTextContents();
+    assert.deepEqual(await choice.locator('option:not([value=""])').allTextContents(), adminLabels);
+    assert.deepEqual(adminLabels, [...new Set(labels)]);
     const narratorId = catalogVoices.find(voice => voice.number === 27).id;
     await choice.selectOption(narratorId);
     await callPage.reload();
@@ -151,7 +156,10 @@ async function touch(cdp, points) {
     assert(!(await callPage.locator("#voice-id").isVisible()));
     await callPage.getByText("Добавить голос", { exact: true }).click();
     assert(await callPage.locator("#voice-id").isVisible());
-    console.log("144 consecutive recordings, catalog voice numbers, collapsed add fields, thumb-sized controls, double tap, both swipe directions, audio queue, isolated votes and ranking verified.");
+    await callPage.getByRole("link", { name: "Админка Деда Мороза", exact: true }).click();
+    await callPage.waitForURL(site + "/admin");
+    await callPage.getByLabel("Пароль администратора").waitFor();
+    console.log("48 matching voice labels across the catalog, call settings and admin, settings link to admin, 144 consecutive recordings, collapsed add fields, thumb-sized controls, double tap, both swipe directions, audio queue, isolated votes and ranking verified.");
   } finally {
     if (firstReady) await Promise.all(["s3-pro", "drama-3", "s2.1-pro"].map(model => value(first, 1, model, 0)));
     if (otherReady) await value(other, 1, "drama-3", 0);

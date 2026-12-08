@@ -511,7 +511,10 @@ export default function Santa() {
 
       {settings && <section id="settings" className="mt-4 rounded-3xl border border-snow/20 bg-forest-900 p-4 sm:p-6">
         <h2 className="font-serif text-2xl">Настройки</h2>
-        {hasVoiceCatalog && <a className="mt-3 inline-block min-h-11 py-2 text-gold underline" href={base + "/voices"}>Послушать голоса Деда Мороза</a>}
+        <nav aria-label="Разделы Santa" className="mt-3 flex flex-wrap gap-x-5">
+          {hasVoiceCatalog && <a className="inline-flex min-h-11 items-center text-gold underline" href={base + "/voices"}>Послушать голоса Деда Мороза</a>}
+          <a className="inline-flex min-h-11 items-center text-gold underline" href={base + "/admin"}>Админка Деда Мороза</a>
+        </nav>
         <fieldset disabled={busy} className="mt-4 grid min-w-0 gap-4">
           <label>Модель голоса<select className={inputClass} value={hasVoiceCatalog && prefs.useDefaultModel ? "default" : prefs.model} onChange={event => {
             const value = event.target.value;
@@ -526,12 +529,12 @@ export default function Santa() {
             <select id="call-voice" className={inputClass} value={selectedVoiceId} onChange={event => save(p => ({ ...p, voice: event.target.value }))}>
               <option value="">{hasVoiceCatalog ? "Как в админке" : "Штатный голос"}</option>
               {catalogVoices.map(voice => <option key={voice.id} value={voice.id}>
-                {String(voice.number).padStart(2, "0") + " · " + voice.title}
+                {"№" + String(voice.number).padStart(2, "0") + " · " + voice.title}
               </option>)}
               {personalVoices.map(voice => <option key={voice.id} value={voice.id}>{voice.title}</option>)}
             </select>
             {!selectedVoiceId && <p className="mt-1 text-sm text-snow/80">
-              {defaultVoice ? String(defaultVoice.number).padStart(2, "0") + " · " + defaultVoice.title : firstVoice.title}
+              {defaultVoice ? "№" + String(defaultVoice.number).padStart(2, "0") + " · " + defaultVoice.title : firstVoice.title}
             </p>}
           </div>
           <details>

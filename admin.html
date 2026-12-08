@@ -216,7 +216,7 @@ action("timer-save", async () => {
   return "Таймер сохранён: " + data.call_seconds + " сек.";
 }, "timer-form");
 function formatVoice(voice) {
-  return String(voice.number).padStart(2, "0") + " · " + voice.title;
+  return "№" + String(voice.number).padStart(2, "0") + " · " + voice.title;
 }
 let voiceChoices = [];
 let defaultVoice;
