@@ -101,14 +101,14 @@ BROWSER_TEAM_PROFILES = {
     "s2.1-pro": "a5c28ff0036f4208bf98b0ec14106544",
 }
 MESSAGES = {
-    400: "Fish Audio отклонил параметры.",
-    401: "Fish Audio отклонил API-ключ.",
-    402: "Недостаточно кредита Fish Audio.",
+    400: "Сервис звонков отклонил параметры.",
+    401: "Подключённый API-ключ отклонён.",
+    402: "Звонки временно недоступны. Попробуйте позже.",
     403: "Нет доступа. Проверьте права ключа и разрешения на смену голоса или промпта.",
-    404: "Fish Audio не нашёл указанный ресурс.",
+    404: "Голос или профиль не найден.",
     409: "Для этой модели нужна приватная опубликованная версия агента.",
-    422: "Fish Audio не принял настройки сессии.",
-    429: "Лимит Fish Audio. Дождитесь окончания другого звонка.",
+    422: "Сервис не принял настройки звонка.",
+    429: "Сервис занят. Дождитесь окончания другого звонка.",
 }
 
 
@@ -157,7 +157,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def error_response(status, message=None):
-    return JSONResponse({"error": message or MESSAGES.get(status, f"Ошибка Fish Audio HTTP {status}.")},
+    return JSONResponse({"error": message or MESSAGES.get(status, f"Сервис звонков вернул ошибку {status}.")},
                         status_code=status, headers={"Cache-Control": "no-store"})
 
 
@@ -201,6 +201,7 @@ def create_app(key, profiles):
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST, "127.0.0.1"])
     lock = threading.Lock()
     active_profiles = profiles
+    last_call_402_at = None
 
     def admin(request):
         return bool(ADMIN_CODE) and hmac.compare_digest(
@@ -242,7 +243,7 @@ def create_app(key, profiles):
             return error_response(401, "Введите пароль администратора.")
         current_key = key
         if not current_key:
-            return error_response(409, "Сначала подключите ключ Fish Audio.")
+            return error_response(409, "Сначала подключите API-ключ.")
 
         try:
             info = fish_request(current_key, "/apikey/self")
@@ -250,10 +251,10 @@ def create_app(key, profiles):
             status = error.code
             error.close()
             if status in {401, 403}:
-                return error_response(502, "Fish Audio отклонил подключённый ключ.")
-            return error_response(502, "Fish Audio не вернул данные ключа.")
+                return error_response(502, "Сервис отклонил подключённый API-ключ.")
+            return error_response(502, "Не удалось получить данные ключа.")
         except (OSError, ValueError):
-            return error_response(502, "Fish Audio не вернул данные ключа.")
+            return error_response(502, "Не удалось получить данные ключа.")
 
         wallet = None
         wallet_status = "unavailable"
@@ -279,6 +280,7 @@ def create_app(key, profiles):
             "spent": info.get("spend_current_usd"),
             "remaining": info.get("spend_remaining_usd"),
             "exceeded": info.get("spend_limit_exceeded") is True,
+            "last_call_402_at": last_call_402_at,
             "checked_at": int(time.time()),
         }, headers={"Cache-Control": "no-store"})
 
@@ -311,38 +313,39 @@ def create_app(key, profiles):
     @app.post("/admin/credential")
     @app.post("/credential")
     async def credential(request: Request):
-        nonlocal key, active_profiles
+        nonlocal key, active_profiles, last_call_402_at
         if request.headers.get("origin") != ORIGIN or (DEPLOYED and not admin(request)):
             return error_response(403, "Ключ может подключить администратор.")
         try:
             body = await request.json()
         except (ValueError, UnicodeError):
-            return error_response(400, "Введите ключ Fish Audio.")
+            return error_response(400, "Введите API-ключ.")
         raw = body.get("key") if isinstance(body, dict) else None
         if not isinstance(raw, str):
-            return error_response(400, "Введите ключ Fish Audio.")
+            return error_response(400, "Введите API-ключ.")
         candidate = raw.strip()
         if not candidate:
             key = ""
+            last_call_402_at = None
             if DEPLOYED and KEY_PATH:
                 Path(KEY_PATH).unlink(missing_ok=True)
             return JSONResponse({"key_ready": False}, headers={"Cache-Control": "no-store"})
         if not re.fullmatch(r"sk-fish-[A-Za-z0-9_-]{20,180}", candidate):
-            return error_response(400, "Ожидается API-ключ Fish Audio с префиксом sk-fish-.")
+            return error_response(400, "Неверный формат API-ключа.")
         try:
             info = await run_in_threadpool(fish_request, candidate, "/apikey/self")
             if info.get("spend_limit_exceeded"):
-                return error_response(402, "Исчерпан лимит расходов этого ключа Fish Audio.")
+                return error_response(402, "Исчерпан лимит расходов этого ключа.")
             scopes = info.get("effective_scopes", [])
             if info.get("key_type") == "scoped" and "agents:session" not in scopes:
-                return error_response(403, "Ключ действителен. Добавьте разрешение agents:session в Fish Audio, чтобы запускать приватные звонки.")
+                return error_response(403, "Ключ действителен. Дайте ему право запускать голосовые звонки.")
             agents = await run_in_threadpool(fish_request, candidate, "/v1/agent/agents")
         except urllib.error.HTTPError as error:
             code = error.code
             error.close()
             return error_response(code)
         except (OSError, ValueError):
-            return error_response(502, "Не удалось связаться с Fish Audio для проверки ключа.")
+            return error_response(502, "Не удалось связаться с сервисом, чтобы проверить ключ.")
         available = {entry.get("agent_id") for entry in agents.get("agents", [])
                      if entry.get("publication_state") == "live" and entry.get("public_enabled") is False}
         matching = next((group for group in (profiles, BROWSER_TEAM_PROFILES)
@@ -360,6 +363,8 @@ def create_app(key, profiles):
             except OSError:
                 return error_response(500, "Сервер не сохранил ключ.")
         active_profiles = matching
+        if key != candidate:
+            last_call_402_at = None
         key = candidate
         return JSONResponse({"key_ready": True}, headers={"Cache-Control": "no-store"})
 
@@ -474,21 +479,22 @@ def create_app(key, profiles):
             result = fish_request(key, "/model/" + voice_id)
             title = result.get("title")
             if not isinstance(title, str) or not title.strip():
-                return error_response(502, "Fish Audio не вернул название голоса.")
+                return error_response(502, "Сервис не вернул название голоса.")
             return {"title": title.strip()[:160]}
         except urllib.error.HTTPError as error:
             code = error.code
             error.close()
             return error_response(code)
         except (OSError, ValueError):
-            return error_response(502, "Не удалось получить название из Fish Audio.")
+            return error_response(502, "Не удалось получить название голоса.")
 
     @app.post("/session")
     def session(options: SessionOptions, request: Request):
+        nonlocal last_call_402_at
         if request.headers.get("origin") != ORIGIN:
             return error_response(403, "Откройте страницу звонка и попробуйте снова.")
         if not key:
-            return error_response(401, "Откройте вкладку «API-ключ» и подключите ключ Fish Audio.")
+            return error_response(401, "Сервис звонков пока не подключён.")
         selected = voice_lab.selected() if voice_lab else None
         model = selected["model"] if selected and options.use_default_model else options.model
         if model not in active_profiles:
@@ -517,6 +523,8 @@ def create_app(key, profiles):
             session_key = key
             duration = call_seconds
             result = fish_request(session_key, "/v1/agent/sessions", payload)
+            if key == session_key:
+                last_call_402_at = None
             if DEPLOYED:
                 session_id = result.get("session_id")
                 if isinstance(session_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", session_id):
@@ -538,11 +546,13 @@ def create_app(key, profiles):
                     details = json.loads(error.read(4096))
                 except (ValueError, UnicodeError):
                     details = {}
+            if error.code == 402 and key == session_key:
+                last_call_402_at = int(time.time())
             if isinstance(details, dict) and details.get("required_scope") == "agents:session":
-                return error_response(403, "Ключ Fish Audio действителен, но ему не выдано разрешение agents:session.")
+                return error_response(403, "У подключённого ключа нет права запускать звонки.")
             return error_response(error.code)
         except (OSError, ValueError):
-            return error_response(502, "Fish Audio не ответил. Повторите вручную.")
+            return error_response(502, "Сервис звонков не ответил. Попробуйте ещё раз.")
         finally:
             lock.release()
 

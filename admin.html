@@ -37,7 +37,6 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
 .balances > div { display:grid; grid-template-columns:1fr auto; gap:.5rem; padding:.45rem 0; border-bottom:1px solid var(--line); }
 .balances dd { margin:0; text-align:right; font-weight:700; font-variant-numeric:tabular-nums; }
 #balance-warning { color:#ffe09a; }
-.balance-links { display:flex; flex-wrap:wrap; gap:.45rem 1rem; font-size:.88rem; }
 @media (min-width:40rem) { .grid { grid-template-columns:1fr 1fr; align-items:start; } }
 @media (min-width:52rem) { .journal-actions { grid-template-columns:1fr 1fr; } }
 </style>
@@ -58,23 +57,20 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
       </div>
     </form>
   </section>
-  <section class="panel" aria-labelledby="fish-title">
-    <h2 id="fish-title">Баланс Fish Audio</h2>
+  <section class="panel" aria-labelledby="balance-title">
+    <h2 id="balance-title">Баланс звонков</h2>
     <dl id="balance-values" class="balances" hidden>
-      <div><dt>Кредиты команды</dt><dd id="wallet-credit">—</dd></div>
+      <div><dt>API-кредиты команды</dt><dd id="wallet-credit">—</dd></div>
       <div><dt>Остаток лимита ключа</dt><dd id="key-credit">—</dd></div>
     </dl>
     <p id="balance-warning" hidden></p>
     <p id="balance-status" role="status">Введите пароль администратора и обновите баланс.</p>
     <div class="actions"><button id="balance-refresh" type="button">Обновить баланс</button></div>
-    <p class="balance-links">
-      <a href="https://fish.audio/app/agents/billing" target="_blank" rel="noopener noreferrer">Пробный баланс звонков ↗</a>
-      <a href="https://fish.audio/app/api-keys/" target="_blank" rel="noopener noreferrer">Ключи Fish Audio ↗</a>
-    </p>
+    <p>Остаток лимита ключа показывает, сколько ключу разрешено потратить. Пробный баланс звонков проверяется отдельно.</p>
     <details class="actions"><summary>Подключение ключа</summary>
-    <form id="fish-form">
-      <label for="fish">API-ключ Fish Audio</label>
-      <input id="fish" type="password" autocomplete="off" spellcheck="false" required>
+    <form id="credential-form">
+      <label for="api-key">API-ключ</label>
+      <input id="api-key" type="password" autocomplete="off" spellcheck="false" required>
       <div class="actions"><button id="connect" type="submit">Проверить и подключить</button></div>
     </form>
     </details>
@@ -98,7 +94,7 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
     <form id="voices-form" hidden>
       <label for="catalog-voice">Голос из каталога</label>
       <select id="catalog-voice"></select>
-      <p id="voice-detail" hidden style="overflow-wrap:anywhere">Fish Audio ID <code id="catalog-voice-id"></code></p>
+      <p id="voice-detail" hidden style="overflow-wrap:anywhere">ID голоса <code id="catalog-voice-id"></code></p>
       <label for="catalog-model">Модель для звонков</label>
       <select id="catalog-model" required>
         <option value="s3-pro">S3 Pro</option>
@@ -109,7 +105,7 @@ article h3 { margin:0 0 .55rem; color:var(--gold); font-size:.92rem; }
     </form>
     <details id="voice-add-details" class="actions"><summary>Добавить другой голос</summary>
       <form id="voice-add-form">
-        <label for="catalog-id">ID или ссылка Fish Audio</label>
+        <label for="catalog-id">ID или ссылка на голос</label>
         <input id="catalog-id" required autocomplete="off" spellcheck="false">
         <div class="actions"><button id="voices-add" type="submit">Добавить в каталог</button></div>
       </form>
@@ -152,15 +148,19 @@ async function refreshBalance(manual = false) {
     const limit = dollars(data.limit);
     const remaining = dollars(data.remaining);
     byId("wallet-credit").textContent = available !== null ? usd.format(available) :
-      data.wallet_status === "needs_permission" ? "Нужно право billing:read" : "Нет данных";
+      data.wallet_status === "needs_permission" ? "Нет доступа к балансу" : "Нет данных";
     byId("key-credit").textContent = remaining !== null ?
       usd.format(remaining) + (limit !== null ? " из " + usd.format(limit) : "") :
       limit === null ? "Лимит не задан" : "Нет данных";
     const warnings = [];
-    if (available !== null && available <= 0) warnings.push("Кредиты команды закончились.");
+    if (available !== null && available <= 0) warnings.push("API-кредиты команды закончились.");
     else if (available !== null && (available <= 1 || data.wallet?.status === "low")) warnings.push("Кредитов команды осталось мало.");
     if (data.exceeded || (remaining !== null && remaining <= 0)) warnings.push("Лимит ключа исчерпан.");
     else if (remaining !== null && remaining <= .2) warnings.push("До лимита ключа осталось мало.");
+    if (data.last_call_402_at) {
+      const time = new Date(data.last_call_402_at * 1000).toLocaleString("ru-RU");
+      warnings.push("Последний отказ по оплате: " + time + ". Проверьте баланс звонков.");
+    }
     const warning = byId("balance-warning");
     warning.textContent = warnings.join(" ");
     warning.hidden = warnings.length === 0;
@@ -262,7 +262,7 @@ action("voices-add", async () => {
   const raw = field.value.trim().toLowerCase();
   const voiceId = raw.match(/^[a-f0-9]{32}$/)?.[0] ??
     raw.match(/^https:\/\/fish\.audio\/[^?#]*\/([a-f0-9]{32})\/?(?:[?#].*)?$/)?.[1];
-  if (!voiceId) throw Error("Введите ID из 32 символов или ссылку Fish Audio.");
+  if (!voiceId) throw Error("Введите ID из 32 символов или ссылку на голос.");
   const data = await (await request("/voices", {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({voice_id: voiceId})
@@ -307,14 +307,14 @@ action("export",async()=>{
   return "Файл журнала сформирован.";
 });
 action("connect",async()=>{
-  const field=byId("fish");
+  const field=byId("api-key");
   const key=field.value.trim();
   field.value="";
-  if(!key)throw Error("Введите ключ Fish Audio.");
+  if(!key)throw Error("Введите API-ключ.");
   await request("/credential",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key})});
   void refreshBalance(true);
   return "Ключ подключён. Можно звонить.";
-}, "fish-form");
+}, "credential-form");
 </script>
 </body>
 </html>

@@ -172,7 +172,7 @@ export default function Santa() {
 
   async function updateKey(remove = false) {
     const value = remove ? "" : keyInput.current?.value.trim();
-    if (!remove && !value) { setKeyStatus("Введите API-ключ Fish Audio."); return; }
+    if (!remove && !value) { setKeyStatus("Введите API-ключ."); return; }
     setKeyBusy(true);
     setKeyStatus(remove ? "Отключаю ключ…" : "Проверяю ключ и доступ к приватным профилям…");
     try {
@@ -182,7 +182,7 @@ export default function Santa() {
       if (!response.ok) throw new Error(result.error);
       setKeyReady(result.key_ready);
       setKeyStatus(result.key_ready ? "Ключ подключён. Все три приватных профиля доступны." : "Ключ отключён.");
-      setStatus(result.key_ready ? "Готов к разговору" : "Для звонка нужен API-ключ Fish Audio.");
+      setStatus(result.key_ready ? "Готов к разговору" : "Сервис звонков пока не подключён.");
     } catch (error) {
       setKeyStatus(error instanceof Error ? error.message : "Не удалось проверить ключ.");
     } finally {
@@ -204,7 +204,7 @@ export default function Santa() {
 
   async function addVoice() {
     const id = readVoiceId(voiceInput);
-    if (!id) { setVoiceStatus("Введите ID из 32 символов или ссылку на голос Fish Audio."); return; }
+    if (!id) { setVoiceStatus("Введите ID из 32 символов или ссылку на голос."); return; }
     const existing = catalogVoices.find(voice => voice.id === id) ?? prefs.voices.find(voice => voice.id === id);
     if (existing) {
       save(previous => ({ ...previous, voice: id }));
@@ -213,7 +213,7 @@ export default function Santa() {
       return;
     }
     setAdding(true);
-    setVoiceStatus("Ищу название в Fish Audio…");
+    setVoiceStatus("Ищу название голоса…");
     try {
       const response = await fetch(base + "/voice/" + id);
       const data = await response.json();
@@ -284,7 +284,7 @@ export default function Santa() {
     if (!keyReady) {
       setKeyTab(true);
       setSettings(true);
-      setStatus("Для звонка нужен API-ключ Fish Audio.");
+      setStatus("Сервис звонков пока не подключён.");
       return;
     }
     if (!models.includes(prefs.model)) {
@@ -322,7 +322,10 @@ export default function Santa() {
           prompt: prefs.prompt.trim() === startPrompt ? "" : prefs.prompt,
           journal: canJournal && saveCall, visitor, fast: prefs.fast }) });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
+      if (!response.ok) {
+        finish(call, typeof result.error === "string" ? result.error : "Не удалось начать звонок.");
+        return;
+      }
       call.ticket = result.journal_ticket;
       const token = result.session;
       const duration = Number.isInteger(result.call_seconds) ? result.call_seconds : 120;
@@ -337,7 +340,7 @@ export default function Santa() {
             setStatus(modeLabels[mode]);
           },
           onDisconnect: () => finish(call, "Связь завершена"),
-          onError: ({ code }) => { if (active.current === call) setStatus("Ошибка связи: " + code); },
+          onError: () => { if (active.current === call) setStatus("Возникла ошибка связи."); },
           onUserTranscript: ({ segmentId, text, final }) => {
             if (active.current !== call || !text.trim() || controlSignals.has(text.trim())) return;
             line("Вы", segmentId, text);
@@ -461,9 +464,9 @@ export default function Santa() {
         } catch { /* The next quiet window can retry, within the hard limit. */ }
       }, 100);
     } catch (error) {
-      const message = error instanceof DOMException && error.name === "NotAllowedError"
-        ? "Разрешите микрофон в браузере и позвоните снова."
-        : error instanceof Error ? error.message : "Не удалось начать звонок.";
+      const micDenied = (error instanceof DOMException && error.name === "NotAllowedError") ||
+        (error instanceof Error && "code" in error && error.code === "mic_permission_denied");
+      const message = micDenied ? "Разрешите микрофон в браузере и позвоните снова." : "Не удалось начать звонок.";
       finish(call, message);
     }
   }
@@ -540,7 +543,7 @@ export default function Santa() {
           <details>
             <summary className="cursor-pointer">Добавить голос</summary>
             <form onSubmit={event => { event.preventDefault(); void addVoice(); }}>
-              <label htmlFor="voice-id">ID или ссылка Fish Audio</label>
+              <label htmlFor="voice-id">ID или ссылка на голос</label>
               <input id="voice-id" className={inputClass} value={voiceInput} onChange={event => setVoiceInput(event.target.value)} />
               <Button type="submit" disabled={adding} className="mt-2 border border-snow/30">Добавить</Button>
               {selectedPersonal && <Button type="button" className="ml-2 border border-snow/30" onClick={() => save(p => ({ ...p, voice: "", voices: p.voices.filter(voice => voice.id !== p.voice) }))}>Убрать выбранный</Button>}
@@ -549,13 +552,13 @@ export default function Santa() {
           </details>
           <label>Сценарий разговора<textarea rows={4} maxLength={16000} className={inputClass} value={prefs.prompt} onChange={event => save(p => ({ ...p, prompt: event.target.value }))} /></label>
           <div><h3 className="font-semibold text-gold">Длина реплик</h3>
-            <p className="mt-1 text-sm text-snow/85">Короткий ответ занимает меньше времени в разговоре. Пауза перед ответом зависит от Fish Audio.</p>
+            <p className="mt-1 text-sm text-snow/85">Короткий ответ занимает меньше времени в разговоре. Пауза перед ответом зависит от сервиса звонков.</p>
             <Button type="button" aria-pressed={prefs.fast} className="mt-2 border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
               onClick={() => save(p => ({ ...p, fast: !p.fast }))}>Короткие ответы · {prefs.fast ? "вкл." : "выкл."}</Button>
           </div>
           {canJournal && <details>
             <summary className="cursor-pointer">Журнал и память</summary>
-            <p className="mt-2 text-sm text-snow/85">Fish Audio обрабатывает речь и хранит расшифровку. У нас можно отдельно сохранить текст в закрытом журнале на 30 дней. Метка помогает сгруппировать звонки с одного браузера.</p>
+            <p className="mt-2 text-sm text-snow/85">Внешний сервис обрабатывает речь и хранит расшифровку. У нас можно отдельно сохранить текст в закрытом журнале на 30 дней. Метка помогает сгруппировать звонки с одного браузера.</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" aria-pressed={saveCall} className="border border-snow/30 aria-pressed:bg-gold aria-pressed:text-forest-950"
                 onClick={() => setSaveCall(!saveCall)}>Сохранить текст звонка · {saveCall ? "вкл." : "выкл."}</Button>
@@ -580,10 +583,10 @@ export default function Santa() {
           </details>
         </fieldset>
         {hosted ? <a href={base + "/admin"} className="mt-4 inline-block min-h-12 py-2 text-gold underline">API-ключ и журнал администратора</a> : <details className="mt-4" open={keyTab}>
-          <summary className="cursor-pointer font-semibold">API-ключ Fish Audio</summary>
+          <summary className="cursor-pointer font-semibold">API-ключ сервиса</summary>
           <form className="mt-3" autoComplete="off" onSubmit={event => { event.preventDefault(); void updateKey(); }}>
-            <label htmlFor="fish-key">API-ключ Fish Audio</label>
-            <input id="fish-key" ref={keyInput} type="password" autoComplete="off" spellCheck={false} className={inputClass} disabled={keyBusy || busy} />
+            <label htmlFor="voice-api-key">API-ключ сервиса</label>
+            <input id="voice-api-key" ref={keyInput} type="password" autoComplete="off" spellCheck={false} className={inputClass} disabled={keyBusy || busy} />
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="submit" disabled={keyBusy || busy} className="bg-gold text-forest-950">Подключить ключ</Button>
               {keyReady && <Button type="button" disabled={keyBusy || busy} onClick={() => { void updateKey(true); }} className="border border-snow/30">Отключить ключ</Button>}
